@@ -1,0 +1,150 @@
+name: Deploy Web Showcase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "crates/**"
+      - ".github/workflows/deploy-web.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "crates/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: web-showcase-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  WASM_BINDGEN_VERSION: "0.2.128"
+  WASM_BINDGEN_SHA256: "b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f"
+  BINARYEN_TAG: "version_134.a"
+  BINARYEN_SHA256: "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
+
+jobs:
+  build:
+    name: Lint, Build & Optimize WASM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "web -> web/target"
+          cache-on-failure: false
+
+      - name: Cache verified wasm-bindgen and Binaryen tools
+        id: tools-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/wasm-tools
+          key: wasm-tools-${{ runner.os }}-${{ env.WASM_BINDGEN_VERSION }}-${{ env.BINARYEN_TAG }}
+
+      - name: Install verified wasm-bindgen and wasm-opt
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.local/wasm-tools/bin
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+
+          # 1. Prebuilt wasm-bindgen-cli (pinned version + SHA-256)
+          WB_URL="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL "$WB_URL" -o "$TMPDIR/wb.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${TMPDIR}/wb.tar.gz" | sha256sum -c -
+          tar -xzf "$TMPDIR/wb.tar.gz" -C "$TMPDIR"
+          install -m 0755 "$TMPDIR/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl/wasm-bindgen" ~/.local/wasm-tools/bin/wasm-bindgen
+
+          # 2. Prebuilt Binaryen wasm-opt (pinned tag + SHA-256)
+          BN_URL="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_TAG}/binaryen-${BINARYEN_TAG}-x86_64-linux.tar.gz"
+          curl -fsSL "$BN_URL" -o "$TMPDIR/binaryen.tar.gz"
+          echo "${BINARYEN_SHA256}  ${TMPDIR}/binaryen.tar.gz" | sha256sum -c -
+          tar -xzf "$TMPDIR/binaryen.tar.gz" -C ~/.local/wasm-tools
+          ln -sf ~/.local/wasm-tools/binaryen-${BINARYEN_TAG}/bin/wasm-opt ~/.local/wasm-tools/bin/wasm-opt
+
+      - name: Add wasm tools to PATH
+        run: echo "$HOME/.local/wasm-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Clippy (wasm32-unknown-unknown)
+        working-directory: web
+        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Build and optimize WASM bundle
+        working-directory: web
+        env:
+          REQUIRE_WASM_OPT: "1"
+        run: |
+          ./build.sh
+          test -f dist/index.html
+          test -f dist/_headers
+          grep -qE './pkg/[a-f0-9]{12}/vellum_web\.js' dist/index.html
+
+      - name: Upload built site artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vellum-web-dist
+          path: web/dist
+          retention-days: 7
+          include-hidden-files: false
+
+  deploy:
+    name: Deploy to Cloudflare Pages
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Preflight check Cloudflare deployment credentials
+        id: preflight
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=()
+          [ -z "${CF_TOKEN}" ] && missing+=("CLOUDFLARE_API_TOKEN")
+          [ -z "${CF_ACCOUNT}" ] && missing+=("CLOUDFLARE_ACCOUNT_ID")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            msg="Missing repository secret(s) for Cloudflare Pages auto-deploy: ${missing[*]}. Configure them under Settings -> Secrets and variables -> Actions."
+            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::${msg}"
+              exit 1
+            fi
+            echo "::notice::${msg} Skipping deploy step."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download built site artifact
+        if: steps.preflight.outputs.ready == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: vellum-web-dist
+          path: dist
+
+      - name: Publish to Cloudflare Pages (vellum)
+        if: steps.preflight.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=vellum --branch=main

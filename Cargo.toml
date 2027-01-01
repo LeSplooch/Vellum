@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vellum-core",
+    "crates/vellum-theme",
+    "crates/vellum-anim",
+    "crates/vellum-layout",
+    "crates/vellum-platform",
+    "crates/vellum-render",
+    "crates/vellum-text",
+    "crates/vellum-widgets",
+    "crates/vellum-app",
+    "crates/vellum-test",
+    "crates/vellum",
+]
+exclude = ["web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/LeSplooch/Vellum"
+homepage = "https://github.com/LeSplooch/Vellum"
+
+[workspace.dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+taffy = "0.7"
+wgpu = { version = "25", default-features = false, features = ["vulkan", "dx12", "gles", "wgsl"] }
+winit = "0.30"
+
+vellum-core = { path = "crates/vellum-core" }
+vellum-theme = { path = "crates/vellum-theme" }
+vellum-anim = { path = "crates/vellum-anim" }
+vellum-layout = { path = "crates/vellum-layout" }
+vellum-platform = { path = "crates/vellum-platform" }
+vellum-render = { path = "crates/vellum-render" }
+vellum-text = { path = "crates/vellum-text" }
+vellum-widgets = { path = "crates/vellum-widgets" }
+vellum-app = { path = "crates/vellum-app" }
+vellum-test = { path = "crates/vellum-test" }
+vellum = { path = "crates/vellum" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3

@@ -1,0 +1,21 @@
+[package]
+name = "vellum-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Headless GPU rendering harness, pixel diff regression assertions, synthetic input scripting, and performance benchmarking for Vellum"
+
+[dependencies]
+image = { workspace = true }
+vellum-anim = { workspace = true }
+vellum-app = { workspace = true }
+vellum-core = { workspace = true }
+vellum-render = { workspace = true }
+vellum-text = { workspace = true }
+vellum-theme = { workspace = true }
+
+[dev-dependencies]
+vellum-layout = { workspace = true }
+vellum-widgets = { workspace = true }
+wgpu = { workspace = true }

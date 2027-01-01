@@ -1,0 +1,62 @@
+[package]
+name = "vellum-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cross-platform OS integration bridges for Vellum (clipboard, dialogs, notifications, tray, mobile input, preferences, shell, webview)"
+
+[features]
+default = ["clipboard", "dialogs", "notifications", "tray"]
+clipboard = ["dep:arboard", "dep:image"]
+dialogs = ["dep:rfd", "dep:tokio"]
+notifications = ["dep:notify-rust"]
+tray = ["dep:ksni", "dep:tray-icon", "dep:tokio"]
+webview = ["dep:tao", "dep:wry"]
+android = ["dep:android-activity", "dep:jni"]
+ios = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-ui-kit"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+serde = { workspace = true }
+vellum-core = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", features = ["wayland-data-control"], optional = true }
+ksni = { version = "0.3", optional = true }
+notify-rust = { version = "4", optional = true }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
+tao = { version = "0.33", optional = true }
+tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
+wry = { version = "0.51", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+arboard = { version = "3.7", optional = true }
+notify-rust = { version = "4", optional = true }
+rfd = { version = "0.15", optional = true }
+tao = { version = "0.33", optional = true }
+tray-icon = { version = "0.21", optional = true }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+wry = { version = "0.51", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard = { version = "3.7", optional = true }
+notify-rust = { version = "4", optional = true }
+rfd = { version = "0.15", optional = true }
+tao = { version = "0.33", optional = true }
+tray-icon = { version = "0.21", optional = true }
+wry = { version = "0.51", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["game-activity"], optional = true }
+jni = { version = "0.21", optional = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = { version = "0.5.2", optional = true }
+objc2-foundation = { version = "0.2.2", features = ["NSDictionary", "NSString", "NSURL"], optional = true }
+objc2-ui-kit = { version = "0.2.2", features = ["UIApplication", "UIPasteboard"], optional = true }

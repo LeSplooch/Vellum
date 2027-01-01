@@ -1,0 +1,10 @@
+/target
+/web/target
+/web/dist
+**/*.rs.bk
+*.pdb
+.DS_Store
+*.log
+.idea/
+.vscode/
+*.swp

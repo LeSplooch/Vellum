@@ -1,0 +1,83 @@
+[package]
+name = "vellum-web"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/LeSplooch/Vellum"
+description = "100% pure-Rust + WebAssembly Space-JARVIS MK-IV interactive showcase built with Vellum"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vellum = { path = "../crates/vellum", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "=0.3.105"
+wasm-bindgen = "=0.2.128"
+wasm-bindgen-futures = "=0.4.78"
+wgpu = { version = "25", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "=0.3.105"
+features = [
+    "AddEventListenerOptions",
+    "AnalyserNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BiquadFilterNode",
+    "BiquadFilterType",
+    "Clipboard",
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "DomTokenList",
+    "DynamicsCompressorNode",
+    "Element",
+    "Event",
+    "EventTarget",
+    "GainNode",
+    "HashChangeEvent",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "InputEvent",
+    "KeyboardEvent",
+    "Location",
+    "MediaQueryList",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "OscillatorNode",
+    "OscillatorType",
+    "Performance",
+    "PointerEvent",
+    "Touch",
+    "TouchEvent",
+    "TouchList",
+    "WheelEvent",
+    "Window",
+]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["vulkan", "dx12", "gles", "wgsl"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+vellum-test = { path = "../crates/vellum-test" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

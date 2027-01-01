@@ -1,0 +1,944 @@
+//! Pure-Rust GPU Tactical HUD & Cockpit Primitives driven 100% by [`vellum_theme::Theme`]
+//! and Vellum's analytical FX shader modes 10, 12, 13, 14, and 15.
+//!
+//! Includes:
+//! - [`ChamferMask`] bitmask constants (`DIAGONAL`, `ALL`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`, `TOP`)
+//! - [`HudPanelConfig`] & [`draw_hud_panel`] (chamfered HUD container with accent rail, optional
+//!   diagonal header hatch marks `////`, and tracked header title)
+//! - [`draw_hud_top_rail`] (full-width top telemetry rail with gold anchor cap & sweeping pulse)
+//! - [`measure_hud_badge`] & [`draw_hud_badge`] (chamfered tactical badge with glowing dot/icon)
+//! - [`HudMeterConfig`] & [`draw_hud_meter`] (segmented slanted HUD meter cells with glowing active
+//!   cells & dim inactive tracks)
+//! - [`draw_hud_brackets`] (precision 4-corner holo-target framing brackets)
+//! - [`RadarBlip`], [`HudReactorConfig`], & [`draw_hud_reactor`] (multi-ring counter-rotating
+//!   orbital reactor + 60-tick radial scale + live radar sweep cone + tracked blips + center readout)
+
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use vellum_core::{Color, Point, Rect, Size};
+use vellum_render::{CoreIcon, DrawList, IconId, IconRegistry, TextureAtlas};
+use vellum_text::{TextEngine, TextStyle};
+use vellum_theme::Theme;
+
+use crate::scroll::{ScrollAreaLayout, ScrollAreaState};
+use crate::surface::contrasting_ink;
+use crate::virtual_list::{VirtualListState, VisibleRow, draw_virtual_list_with_scrollbar};
+
+/// Ensures an accent foreground color maintains WCAG contrast on `bg` across both dark and light
+/// themes (falling back to `theme.palette.primary`, then `contrasting_ink`).
+fn hud_readable_accent(theme: &Theme, candidate: Color, bg: Color) -> Color {
+    let min_ratio = if theme.scheme.is_high_contrast() {
+        7.0
+    } else {
+        4.5
+    };
+    if candidate.contrast_ratio(bg) >= min_ratio {
+        return candidate;
+    }
+    if theme.palette.primary.contrast_ratio(bg) >= min_ratio {
+        return theme.palette.primary;
+    }
+    contrasting_ink(theme, bg)
+}
+
+/// Corner bitmask helpers for [`DrawList::chamfer_rect`] and [`draw_hud_panel`].
+pub struct ChamferMask;
+
+impl ChamferMask {
+    pub const NONE: u8 = 0;
+    pub const TOP_LEFT: u8 = 1;
+    pub const TOP_RIGHT: u8 = 2;
+    pub const BOTTOM_RIGHT: u8 = 4;
+    pub const BOTTOM_LEFT: u8 = 8;
+    /// Classic diagonal HUD cut (top-left + bottom-right).
+    pub const DIAGONAL: u8 = Self::TOP_LEFT | Self::BOTTOM_RIGHT;
+    /// All four corners chamfered (octagonal frame).
+    pub const ALL: u8 = 0x0F;
+    /// Top corners chamfered.
+    pub const TOP: u8 = Self::TOP_LEFT | Self::TOP_RIGHT;
+    /// Bottom corners chamfered.
+    pub const BOTTOM: u8 = Self::BOTTOM_LEFT | Self::BOTTOM_RIGHT;
+}
+
+/// Draws a full-width tactical top telemetry rail with an anchored secondary-accent cap on the
+/// left and an optional sweeping light pulse (`time_secs`, pass `0.0` for static/reduced-motion).
+pub fn draw_hud_top_rail(
+    dl: &mut DrawList,
+    rect: Rect,
+    accent: Color,
+    highlight: Color,
+    time_secs: f32,
+    animate: bool,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    dl.rect(rect, accent.with_alpha(0.48));
+    let cap_w = (rect.w * 0.06).clamp(48.0, 84.0);
+    dl.rect(Rect::new(rect.x, rect.y, cap_w, rect.h), highlight);
+
+    if animate && rect.w > 120.0 {
+        let phase = (time_secs / 5.2).fract();
+        let pulse_w = 72.0;
+        let px = rect.x - pulse_w + phase * (rect.w + pulse_w * 2.0);
+        dl.push_clip(rect);
+        dl.line_segment_gradient(
+            px,
+            rect.y + rect.h * 0.5,
+            px + pulse_w * 0.5,
+            rect.y + rect.h * 0.5,
+            rect.h,
+            highlight.with_alpha(0.0),
+            highlight.with_alpha(0.95),
+        );
+        dl.line_segment_gradient(
+            px + pulse_w * 0.5,
+            rect.y + rect.h * 0.5,
+            px + pulse_w,
+            rect.y + rect.h * 0.5,
+            rect.h,
+            highlight.with_alpha(0.95),
+            highlight.with_alpha(0.0),
+        );
+        dl.pop_clip();
+    }
+}
+
+/// Configuration for [`draw_hud_panel`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudPanelConfig<'a> {
+    pub title: &'a str,
+    pub chamfer: f32,
+    pub corner_mask: u8,
+    pub border_width: f32,
+    pub accent_override: Option<Color>,
+    pub highlight_override: Option<Color>,
+    pub left_anchor_bar: bool,
+    pub right_anchor_bar: bool,
+    pub show_header_hatches: bool,
+    pub top_cap_bar: bool,
+}
+
+impl<'a> Default for HudPanelConfig<'a> {
+    fn default() -> Self {
+        Self {
+            title: "",
+            chamfer: 12.0,
+            corner_mask: ChamferMask::DIAGONAL,
+            border_width: 1.0,
+            accent_override: None,
+            highlight_override: None,
+            left_anchor_bar: false,
+            right_anchor_bar: false,
+            show_header_hatches: true,
+            top_cap_bar: true,
+        }
+    }
+}
+
+/// Draws a chamfered tactical HUD container panel with optional header title, diagonal `////`
+/// telemetry hatch ticks, top highlight cap bar, and side anchor stripe. Returns the usable
+/// inner content [`Rect`] below the header.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_panel(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    theme: &Theme,
+    rect: Rect,
+    config: &HudPanelConfig<'_>,
+) -> Rect {
+    if rect.w < 24.0 || rect.h < 24.0 {
+        return Rect::ZERO;
+    }
+
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let highlight = config.highlight_override.unwrap_or(theme.palette.warning);
+    let fill = theme.palette.card.with_alpha(if theme.scheme.is_dark() { 0.88 } else { 0.94 });
+    let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
+        0.95
+    } else if theme.scheme.is_dark() {
+        0.56
+    } else {
+        0.72
+    });
+
+    dl.chamfer_rect(
+        rect,
+        config.chamfer,
+        fill,
+        config.border_width,
+        border,
+        config.corner_mask,
+    );
+
+    // Signature gold/amber top-left horizontal highlight cap bar
+    if config.top_cap_bar {
+        let start_x = if (config.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            rect.x + config.chamfer + 6.0
+        } else {
+            rect.x + 10.0
+        };
+        let cap_w = (rect.w * 0.14).clamp(28.0, 64.0);
+        dl.rect(Rect::new(start_x, rect.y - 1.0, cap_w, 2.5), highlight);
+    }
+
+    // Optional solid side accent stripes (wing cards)
+    if config.left_anchor_bar {
+        let top_off = if (config.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bot_off = if (config.corner_mask & ChamferMask::BOTTOM_LEFT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bar_h = (rect.h - top_off - bot_off).max(4.0);
+        dl.rect(Rect::new(rect.x, rect.y + top_off, 2.5, bar_h), accent);
+    }
+    if config.right_anchor_bar {
+        let top_off = if (config.corner_mask & ChamferMask::TOP_RIGHT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bot_off = if (config.corner_mask & ChamferMask::BOTTOM_RIGHT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bar_h = (rect.h - top_off - bot_off).max(4.0);
+        dl.rect(Rect::new(rect.right() - 2.5, rect.y + top_off, 2.5, bar_h), accent);
+    }
+
+    let pad_x = 14.0;
+    if config.title.is_empty() {
+        return Rect::new(
+            rect.x + pad_x,
+            rect.y + 10.0,
+            (rect.w - pad_x * 2.0).max(1.0),
+            (rect.h - 20.0).max(1.0),
+        );
+    }
+
+    let hdr_h = 32.0;
+    let title_x = rect.x + pad_x;
+    let title_col = hud_readable_accent(theme, theme.palette.primary_soft, theme.palette.card);
+    let title_style = TextStyle::sans_bold(theme.sp(11.5), title_col).with_letter_spacing(1.4);
+    let (_, th) = text.measure(config.title, title_style, None);
+    text.draw(
+        dl,
+        atlas,
+        config.title,
+        title_x,
+        rect.y + (hdr_h - th) * 0.5 + 1.0,
+        Some((rect.w - pad_x * 2.0 - 52.0).max(40.0)),
+        title_style,
+    );
+
+    // Signature `////` diagonal hatch marks on header right
+    if config.show_header_hatches && rect.w >= 160.0 {
+        let mut hx = rect.right() - pad_x - 38.0;
+        let hy_top = rect.y + 11.0;
+        let hy_bot = rect.y + 21.0;
+        for i in 0..4 {
+            let col = if i == 3 {
+                highlight
+            } else {
+                theme.palette.ink.with_alpha(0.68)
+            };
+            dl.line_segment(hx + 4.0, hy_top, hx, hy_bot, 2.0, col);
+            hx += 8.0;
+        }
+    }
+
+    // Crisp hairline divider under header
+    dl.rect(
+        Rect::new(rect.x + pad_x, rect.y + hdr_h, (rect.w - pad_x * 2.0).max(1.0), 1.0),
+        accent.with_alpha(0.32),
+    );
+
+    Rect::new(
+        rect.x + pad_x,
+        rect.y + hdr_h + 8.0,
+        (rect.w - pad_x * 2.0).max(1.0),
+        (rect.h - hdr_h - 18.0).max(1.0),
+    )
+}
+
+/// Measures a chamfered [`draw_hud_badge`].
+pub fn measure_hud_badge(
+    text: &mut TextEngine,
+    theme: &Theme,
+    label: &str,
+    has_icon: bool,
+) -> Size {
+    let st = TextStyle::sans_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
+    let (tw, th) = if label.is_empty() {
+        (0.0, st.effective_line_height())
+    } else {
+        text.measure(label, st, None)
+    };
+    let lead = if has_icon { 15.0 } else { 11.0 };
+    let gap = if label.is_empty() { 0.0 } else { 6.0 };
+    let w = (18.0 + lead + gap + tw).max(28.0);
+    let h = (th + 9.0).max(23.0);
+    Size::new(w, h)
+}
+
+/// Draws a chamfered Space-HUD badge with an optional vector icon (or glowing indicator dot)
+/// and WCAG-compliant foreground contrast.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_badge(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    anchor: Point,
+    label: &str,
+    accent: Color,
+    icon: Option<CoreIcon>,
+) -> Rect {
+    let sz = measure_hud_badge(text, theme, label, icon.is_some());
+    let rect = Rect::new(anchor.x, anchor.y, sz.width, sz.height);
+    let bg = theme.palette.card.lerp(accent, if theme.scheme.is_dark() { 0.16 } else { 0.12 });
+    let border = accent.with_alpha(if theme.scheme.is_high_contrast() { 0.95 } else { 0.58 });
+    dl.chamfer_rect(rect, 6.0, bg, 1.0, border, ChamferMask::DIAGONAL);
+
+    let fg = if accent.contrast_ratio(bg) >= 4.5 {
+        accent
+    } else {
+        contrasting_ink(theme, bg)
+    };
+
+    let lead_x = rect.x + 9.0;
+    let text_x = if let Some(ic) = icon {
+        let isz = 12.0;
+        dl.icon(
+            atlas,
+            icons,
+            IconId::Core(ic),
+            Rect::new(lead_x, rect.y + (rect.h - isz) * 0.5, isz, isz),
+            fg,
+        );
+        lead_x + isz + 6.0
+    } else {
+        let dot_r = 3.2;
+        dl.round_rect(
+            Rect::new(lead_x, rect.y + rect.h * 0.5 - dot_r, dot_r * 2.0, dot_r * 2.0),
+            dot_r,
+            accent,
+        );
+        lead_x + dot_r * 2.0 + 6.0
+    };
+
+    if !label.is_empty() {
+        let st = TextStyle::sans_bold(theme.sp(10.5), fg).with_letter_spacing(1.1);
+        let (_, th) = text.measure(label, st, None);
+        text.draw(dl, atlas, label, text_x, rect.y + (rect.h - th) * 0.5, None, st);
+    }
+
+    rect
+}
+
+/// Configuration for [`draw_hud_meter`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudMeterConfig {
+    pub segments: usize,
+    pub slant_px: f32,
+    pub gap_px: f32,
+    pub active_color: Color,
+    pub peak_color: Color,
+    pub inactive_color: Color,
+}
+
+impl HudMeterConfig {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            segments: 12,
+            slant_px: 3.0,
+            gap_px: 3.5,
+            active_color: theme.palette.warning,
+            peak_color: theme.palette.primary_soft,
+            inactive_color: theme.palette.primary.with_alpha(0.18),
+        }
+    }
+}
+
+/// Draws a segmented angular HUD meter (`//////`) with razor-sharp 45° chamfered cells,
+/// glowing active bars, and recessed inactive slots.
+pub fn draw_hud_meter(
+    dl: &mut DrawList,
+    rect: Rect,
+    fill_01: f32,
+    config: &HudMeterConfig,
+) {
+    let segs = config.segments.clamp(2, 40);
+    if rect.w < 16.0 || rect.h < 4.0 {
+        return;
+    }
+    let clamped = if fill_01.is_finite() {
+        fill_01.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let lit = (clamped * segs as f32).round() as usize;
+    let gap = config.gap_px.max(2.0);
+    let total_gap = gap * (segs - 1) as f32;
+    let seg_w = ((rect.w - total_gap) / segs as f32).max(3.0);
+    let seg_h = (rect.h - 2.0).max(4.0);
+    let y_top = rect.y + (rect.h - seg_h) * 0.5;
+    let chamfer = if config.slant_px.abs() < 0.25 {
+        0.0
+    } else {
+        (seg_h * 0.34).min(seg_w * 0.44).max(2.0)
+    };
+    let mask = ChamferMask::TOP_LEFT | ChamferMask::BOTTOM_RIGHT;
+
+    for i in 0..segs {
+        let sx = rect.x + i as f32 * (seg_w + gap);
+        let seg_r = Rect::new(sx, y_top, seg_w, seg_h);
+        let is_lit = i < lit;
+        let col = if is_lit {
+            if i + 1 == lit && lit >= (segs * 3) / 4 {
+                config.peak_color
+            } else {
+                config.active_color
+            }
+        } else {
+            config.inactive_color
+        };
+
+        if chamfer <= 0.5 {
+            dl.rect(seg_r, col);
+        } else {
+            let border = if is_lit {
+                col.lighten(0.24).with_alpha(0.75)
+            } else {
+                col.with_alpha(0.32)
+            };
+            dl.chamfer_rect(seg_r, chamfer, col, 1.0, border, mask);
+        }
+    }
+}
+
+/// Draws precision 4-corner holo-target brackets around `rect` (accenting active focus or charts).
+pub fn draw_hud_brackets(
+    dl: &mut DrawList,
+    rect: Rect,
+    arm_len: f32,
+    thickness: f32,
+    color: Color,
+    corner_dot: Option<Color>,
+) {
+    if rect.w < 12.0 || rect.h < 12.0 {
+        return;
+    }
+    let len = arm_len.min(rect.w * 0.3).min(rect.h * 0.3).max(4.0);
+    let t = thickness.max(1.0);
+
+    // Top-left
+    dl.rect(Rect::new(rect.x, rect.y, len, t), color);
+    dl.rect(Rect::new(rect.x, rect.y, t, len), color);
+    // Top-right
+    dl.rect(Rect::new(rect.right() - len, rect.y, len, t), color);
+    dl.rect(Rect::new(rect.right() - t, rect.y, t, len), color);
+    // Bottom-left
+    dl.rect(Rect::new(rect.x, rect.bottom() - t, len, t), color);
+    dl.rect(Rect::new(rect.x, rect.bottom() - len, t, len), color);
+    // Bottom-right
+    dl.rect(Rect::new(rect.right() - len, rect.bottom() - t, len, t), color);
+    dl.rect(Rect::new(rect.right() - t, rect.bottom() - len, t, len), color);
+
+    if let Some(dot) = corner_dot {
+        let d = (t * 2.0).clamp(3.0, 5.0);
+        dl.rect(Rect::new(rect.x - 1.0, rect.y - 1.0, d, d), dot);
+        dl.rect(Rect::new(rect.right() - d + 1.0, rect.bottom() - d + 1.0, d, d), dot);
+    }
+}
+
+/// One live tracked node blip rendered inside [`draw_hud_reactor`].
+#[derive(Debug, Clone, Copy)]
+pub struct RadarBlip<'a> {
+    pub label: &'a str,
+    /// Polar angle in radians (`0` = 3 o'clock, `-PI/2` = 12 o'clock).
+    pub angle_rad: f32,
+    /// Normalized radial distance (`0.18..0.88`).
+    pub radius_norm: f32,
+    pub color: Color,
+    pub active: bool,
+}
+
+/// Configuration for [`draw_hud_reactor`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudReactorConfig<'a> {
+    pub center_title: &'a str,
+    pub center_value: &'a str,
+    pub center_sub: &'a str,
+    pub time_secs: f32,
+    pub animate: bool,
+    pub show_radar_sweep: bool,
+    pub accent_override: Option<Color>,
+    pub highlight_override: Option<Color>,
+}
+
+impl<'a> Default for HudReactorConfig<'a> {
+    fn default() -> Self {
+        Self {
+            center_title: "CORE",
+            center_value: "100%",
+            center_sub: "ONLINE",
+            time_secs: 0.0,
+            animate: true,
+            show_radar_sweep: true,
+            accent_override: None,
+            highlight_override: None,
+        }
+    }
+}
+
+/// Draws a multi-ring counter-rotating tactical orbital reactor + 60-tick radial compass +
+/// optional live radar sweep cone + tracked node blips + center telemetry readout.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_reactor(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    theme: &Theme,
+    rect: Rect,
+    blips: &[RadarBlip<'_>],
+    config: &HudReactorConfig<'_>,
+) {
+    let dim = rect.w.min(rect.h);
+    if dim < 80.0 {
+        return;
+    }
+
+    let cx = rect.x + rect.w * 0.5;
+    let cy = rect.y + rect.h * 0.5;
+    let radius = dim * 0.5 - 6.0;
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let bright = theme.palette.primary_soft;
+    let gold = config.highlight_override.unwrap_or(theme.palette.warning);
+    let t = if config.animate { config.time_secs } else { 0.35 };
+
+    // 1. Live radar sweep disc + concentric range circles + gold leading beam (FX Mode 15)
+    let radar_r = radius * 0.84;
+    let radar_box = Rect::new(cx - radar_r, cy - radar_r, radar_r * 2.0, radar_r * 2.0);
+    if config.show_radar_sweep {
+        let sweep_ang = t * 0.85 - FRAC_PI_2;
+        dl.radar_sweep(
+            radar_box,
+            sweep_ang,
+            1.18,
+            3,
+            accent.with_alpha(0.75),
+            gold.with_alpha(0.92),
+        );
+    }
+
+    // 2. Precision 60-tick outer compass scale (major ticks every 5th, gold cardinal pointer at 12h)
+    let tick_outer = radius;
+    for i in 0..60 {
+        let ang = (i as f32 / 60.0) * TAU - FRAC_PI_2;
+        let is_major = i % 5 == 0;
+        let inner = if is_major {
+            tick_outer - 8.5
+        } else {
+            tick_outer - 4.2
+        };
+        let col = if i == 0 {
+            gold
+        } else if is_major {
+            theme.palette.ink.with_alpha(0.85)
+        } else {
+            accent.with_alpha(0.52)
+        };
+        let w = if i == 0 {
+            2.2
+        } else if is_major {
+            1.6
+        } else {
+            1.0
+        };
+        let (sa, ca) = ang.sin_cos();
+        dl.line_segment(
+            cx + ca * inner,
+            cy + sa * inner,
+            cx + ca * tick_outer,
+            cy + sa * tick_outer,
+            w,
+            col,
+        );
+    }
+
+    // 3. Outer counter-rotating heavy segmented arcs (FX Mode 14)
+    let outer_arc_r = radius * 0.91;
+    let outer_box = Rect::new(
+        cx - outer_arc_r,
+        cy - outer_arc_r,
+        outer_arc_r * 2.0,
+        outer_arc_r * 2.0,
+    );
+    let cw = t * 0.28;
+    for k in 0..3 {
+        let base = cw + k as f32 * (TAU / 3.0);
+        dl.arc_ring(
+            outer_box,
+            base,
+            0.92,
+            4.5,
+            accent.with_alpha(0.35),
+            accent.with_alpha(0.88),
+        );
+    }
+
+    // 4. Inner counter-rotating gold + bright segmented orbital arcs (FX Mode 14)
+    let mid_r = radius * 0.68;
+    let mid_box = Rect::new(cx - mid_r, cy - mid_r, mid_r * 2.0, mid_r * 2.0);
+    let ccw = -t * 0.44;
+    dl.arc_ring(mid_box, ccw, 1.35, 3.0, gold.with_alpha(0.45), gold.with_alpha(0.95));
+    dl.arc_ring(
+        mid_box,
+        ccw + std::f32::consts::PI,
+        1.15,
+        2.5,
+        bright.with_alpha(0.35),
+        bright.with_alpha(0.82),
+    );
+
+    // 5. Inner core ring frame
+    let core_r = radius * 0.44;
+    let core_box = Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0);
+    dl.round_rect(
+        core_box,
+        core_r,
+        theme.palette.canvas.with_alpha(0.76),
+    );
+    dl.arc_ring(core_box, 0.0, TAU, 1.6, bright.with_alpha(0.72), bright.with_alpha(0.72));
+
+    // 6. Tracked live subsystem radar blips + concise labels
+    let blip_st = TextStyle::mono_semibold(theme.sp(9.5), theme.palette.ink_strong);
+    for blip in blips {
+        let r = radar_r * blip.radius_norm.clamp(0.46, 0.88);
+        let (sa, ca) = blip.angle_rad.sin_cos();
+        let bx = cx + ca * r;
+        let by = cy + sa * r;
+        let dot_r = if blip.active { 4.2 } else { 3.2 };
+        if blip.active {
+            dl.round_rect(
+                Rect::new(bx - dot_r * 2.0, by - dot_r * 2.0, dot_r * 4.0, dot_r * 4.0),
+                dot_r * 2.0,
+                blip.color.with_alpha(0.24),
+            );
+        }
+        dl.round_rect(
+            Rect::new(bx - dot_r, by - dot_r, dot_r * 2.0, dot_r * 2.0),
+            dot_r,
+            blip.color,
+        );
+        if !blip.label.is_empty() && dim >= 200.0 {
+            let (lw, lh) = text.measure(blip.label, blip_st, None);
+            let pad_x = 4.5;
+            let pad_y = 2.0;
+            let pill_w = lw + pad_x * 2.0;
+            let pill_h = lh + pad_y * 2.0;
+            let raw_px = if ca >= 0.0 {
+                bx + 8.5
+            } else {
+                bx - 8.5 - pill_w
+            };
+            let px = raw_px.clamp(rect.x + 2.0, (rect.right() - pill_w - 2.0).max(rect.x + 2.0));
+            let py = (by - pill_h * 0.5)
+                .clamp(rect.y + 2.0, (rect.bottom() - pill_h - 2.0).max(rect.y + 2.0));
+            dl.chamfer_rect(
+                Rect::new(px, py, pill_w, pill_h),
+                3.0,
+                theme.palette.canvas.with_alpha(0.84),
+                1.0,
+                blip.color.with_alpha(0.45),
+                ChamferMask::DIAGONAL,
+            );
+            text.draw(dl, atlas, blip.label, px + pad_x, py + pad_y, None, blip_st);
+        }
+    }
+
+    // 7. Center telemetry readout (Title / Hero Value / Sub) — bounded strictly inside core disc
+    let title_col = hud_readable_accent(theme, gold, theme.palette.canvas);
+    let title_st = TextStyle::sans_bold(theme.sp(9.8), title_col).with_letter_spacing(1.5);
+    let val_st =
+        TextStyle::mono_bold(theme.sp((dim * 0.095).clamp(16.0, 24.0)), theme.palette.ink_strong);
+    let sub_st = TextStyle::mono(theme.sp(9.0), theme.palette.ink_muted);
+
+    let max_core_w = (core_r * 1.88).max(60.0);
+    let title_disp = text.truncate_to_width(config.center_title, title_st, max_core_w, "…");
+    let val_disp = text.truncate_to_width(config.center_value, val_st, max_core_w, "…");
+    let sub_disp = text.truncate_to_width(config.center_sub, sub_st, max_core_w, "…");
+
+    let (tw, th) = text.measure(&title_disp, title_st, None);
+    let (vw, vh) = text.measure(&val_disp, val_st, None);
+    let (sw, sh) = text.measure(&sub_disp, sub_st, None);
+    let stack_h = th + vh + sh + 4.0;
+    let top_y = cy - stack_h * 0.5;
+
+    text.draw(dl, atlas, &title_disp, cx - tw * 0.5, top_y, None, title_st);
+    text.draw(dl, atlas, &val_disp, cx - vw * 0.5, top_y + th + 2.0, None, val_st);
+    text.draw(dl, atlas, &sub_disp, cx - sw * 0.5, top_y + th + vh + 4.0, None, sub_st);
+}
+
+/// Draws an interactive, angular Space-HUD scrollbar directly from a Vellum [`ScrollAreaLayout`]
+/// and [`ScrollAreaState`].
+///
+/// Renders a recessed tactical rail with end-cap ticks and a 45° chamfered draggable thumb
+/// (`ChamferMask::TOP_LEFT | ChamferMask::BOTTOM_RIGHT`) with hover/drag gold luminescence and
+/// subtle center grip notches.
+pub fn draw_hud_scrollbar(
+    dl: &mut DrawList,
+    theme: &Theme,
+    layout: &ScrollAreaLayout,
+    state: &ScrollAreaState,
+) {
+    let Some(thumb) = layout.thumb_rect else {
+        return;
+    };
+    let track = layout.track_rect;
+    if track.w < 2.0 || track.h < 8.0 {
+        return;
+    }
+
+    let accent = theme.palette.primary;
+    let bright = theme.palette.primary_soft;
+    let gold = theme.palette.warning;
+    let active = state.scrollbar_dragging;
+    let hovered = state.scrollbar_hovered;
+
+    // 1. Recessed rail track with crisp border
+    dl.chamfer_rect(
+        track,
+        (track.w * 0.25).min(2.0),
+        theme.palette.well.with_alpha(0.76),
+        1.0,
+        if active {
+            gold.with_alpha(0.65)
+        } else if hovered {
+            bright.with_alpha(0.48)
+        } else {
+            accent.with_alpha(0.28)
+        },
+        ChamferMask::ALL,
+    );
+
+    // Subtle top & bottom rail anchor ticks
+    let cap_col = if active {
+        gold
+    } else if hovered {
+        bright.with_alpha(0.82)
+    } else {
+        accent.with_alpha(0.55)
+    };
+    dl.rect(Rect::new(track.x - 1.0, track.y, track.w + 2.0, 1.5), cap_col);
+    dl.rect(
+        Rect::new(track.x - 1.0, track.bottom() - 1.5, track.w + 2.0, 1.5),
+        cap_col,
+    );
+
+    // 2. 45-degree chamfered thumb with hover/drag state highlight
+    let (fill, border) = if active {
+        (gold, theme.palette.ink_strong.with_alpha(0.9))
+    } else if hovered {
+        (bright.with_alpha(0.92), gold)
+    } else {
+        (accent.with_alpha(0.74), bright.with_alpha(0.85))
+    };
+    let chamfer = (thumb.w * 0.36).clamp(1.5, 3.0);
+    dl.chamfer_rect(
+        thumb,
+        chamfer,
+        fill,
+        1.0,
+        border,
+        ChamferMask::TOP_LEFT | ChamferMask::BOTTOM_RIGHT,
+    );
+
+    // 3. Center tactile grip notches when thumb is tall enough
+    if thumb.h >= 34.0 && thumb.w >= 6.0 {
+        let grip_col = if active || hovered {
+            theme.palette.canvas.with_alpha(0.72)
+        } else {
+            theme.palette.canvas.with_alpha(0.52)
+        };
+        let gx = thumb.x + 2.0;
+        let gw = (thumb.w - 4.0).max(2.0);
+        let cy = thumb.y + thumb.h * 0.5;
+        for dy in [-4.0_f32, 0.0, 4.0] {
+            dl.rect(Rect::new(gx, cy + dy - 0.5, gw, 1.2), grip_col);
+        }
+    }
+}
+
+/// Configuration for [`draw_hud_button`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudButtonConfig {
+    pub chamfer: f32,
+    pub corner_mask: u8,
+    pub active: bool,
+    pub hovered: bool,
+    pub accent_override: Option<Color>,
+    pub icon: Option<CoreIcon>,
+    pub font_size: f32,
+    pub letter_spacing: f32,
+    pub bottom_indicator: bool,
+}
+
+impl Default for HudButtonConfig {
+    fn default() -> Self {
+        Self {
+            chamfer: 6.0,
+            corner_mask: ChamferMask::DIAGONAL,
+            active: false,
+            hovered: false,
+            accent_override: None,
+            icon: None,
+            font_size: 11.0,
+            letter_spacing: 1.0,
+            bottom_indicator: false,
+        }
+    }
+}
+
+/// Draws a chamfered Space-HUD interactive control plate / navigation tab / button with optional
+/// leading icon, bottom active bar, and WCAG-verified foreground contrast across all themes.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_button(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    rect: Rect,
+    label: &str,
+    config: &HudButtonConfig,
+) {
+    if rect.w < 8.0 || rect.h < 8.0 {
+        return;
+    }
+
+    let accent = config.accent_override.unwrap_or(if config.active {
+        theme.palette.warning
+    } else {
+        theme.palette.primary
+    });
+    let base_surface = theme.palette.card;
+    let fill = if config.active {
+        base_surface.lerp(accent, if theme.scheme.is_dark() { 0.24 } else { 0.18 })
+    } else if config.hovered {
+        base_surface.lerp(accent, if theme.scheme.is_dark() { 0.14 } else { 0.10 })
+    } else {
+        base_surface.with_alpha(if theme.scheme.is_dark() { 0.86 } else { 0.94 })
+    };
+    let border = if config.active {
+        accent
+    } else if config.hovered {
+        theme.palette.primary_soft.lerp(accent, 0.5)
+    } else {
+        theme.palette.primary.with_alpha(if theme.scheme.is_high_contrast() {
+            0.88
+        } else if theme.scheme.is_dark() {
+            0.38
+        } else {
+            0.55
+        })
+    };
+
+    dl.chamfer_rect(
+        rect,
+        config.chamfer,
+        fill,
+        if config.active { 1.3 } else { 1.0 },
+        border,
+        config.corner_mask,
+    );
+
+    if config.bottom_indicator && config.active {
+        let ind_w = (rect.w - config.chamfer * 2.0).max(8.0);
+        dl.rect(
+            Rect::new(rect.x + (rect.w - ind_w) * 0.5, rect.bottom() - 2.5, ind_w, 2.5),
+            accent,
+        );
+    }
+
+    let fg = if config.active || config.hovered {
+        hud_readable_accent(theme, accent, fill)
+    } else {
+        contrasting_ink(theme, fill)
+    };
+
+    let st = TextStyle::sans_bold(theme.sp(config.font_size), fg)
+        .with_letter_spacing(config.letter_spacing);
+    let icon_sz = (rect.h * 0.44).clamp(12.0, 15.0);
+    let (tw, th) = if label.is_empty() {
+        (0.0, st.effective_line_height())
+    } else {
+        text.measure(label, st, None)
+    };
+    let gap = if config.icon.is_some() && !label.is_empty() {
+        6.0
+    } else {
+        0.0
+    };
+    let total_w = tw + if config.icon.is_some() { icon_sz + gap } else { 0.0 };
+
+    dl.push_clip(rect);
+    let start_x = rect.x + ((rect.w - total_w) * 0.5).max(6.0);
+    if let Some(ic) = config.icon {
+        dl.icon(
+            atlas,
+            icons,
+            IconId::Core(ic),
+            Rect::new(start_x, rect.y + (rect.h - icon_sz) * 0.5, icon_sz, icon_sz),
+            fg,
+        );
+        if !label.is_empty() {
+            let max_lw = (rect.right() - (start_x + icon_sz + gap) - 5.0).max(16.0);
+            let disp = text.truncate_to_width(label, st, max_lw, "…");
+            text.draw(
+                dl,
+                atlas,
+                &disp,
+                start_x + icon_sz + gap,
+                rect.y + (rect.h - th) * 0.5,
+                None,
+                st,
+            );
+        }
+    } else if !label.is_empty() {
+        let max_lw = (rect.w - 10.0).max(16.0);
+        let disp = text.truncate_to_width(label, st, max_lw, "…");
+        let (dw, _) = text.measure(&disp, st, None);
+        text.draw(
+            dl,
+            atlas,
+            &disp,
+            rect.x + ((rect.w - dw) * 0.5).max(5.0),
+            rect.y + (rect.h - th) * 0.5,
+            None,
+            st,
+        );
+    }
+    dl.pop_clip();
+}
+
+/// Clips strictly to `viewport`, invokes `draw_row` ONLY for visible + overscan rows,
+/// and paints the interactive chamfered Space-HUD scrollbar ([`draw_hud_scrollbar`]).
+pub fn draw_hud_virtual_list(
+    dl: &mut DrawList,
+    theme: &Theme,
+    viewport: Rect,
+    state: &mut VirtualListState,
+    draw_row: impl FnMut(&mut DrawList, VisibleRow),
+) -> ScrollAreaLayout {
+    draw_virtual_list_with_scrollbar(dl, theme, viewport, state, draw_row, draw_hud_scrollbar)
+}

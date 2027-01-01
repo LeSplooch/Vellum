@@ -1,0 +1,53 @@
+[package]
+name = "vellum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Umbrella crate for Vellum — a 100% pure-Rust multi-platform application and GPU UI framework"
+
+[features]
+default = ["app", "platform", "clipboard", "dialogs", "notifications", "tray"]
+app = ["dep:vellum-app", "platform", "dep:bytemuck", "dep:wgpu"]
+platform = ["dep:vellum-platform"]
+clipboard = ["vellum-platform?/clipboard"]
+dialogs = ["vellum-platform?/dialogs"]
+notifications = ["vellum-platform?/notifications"]
+tray = ["vellum-platform?/tray"]
+webview = ["vellum-platform?/webview"]
+android = ["vellum-platform?/android"]
+ios = ["vellum-platform?/ios"]
+showcase = ["app"]
+
+[dependencies]
+vellum-anim = { workspace = true }
+vellum-core = { workspace = true }
+vellum-layout = { workspace = true }
+vellum-render = { workspace = true }
+vellum-text = { workspace = true }
+vellum-theme = { workspace = true }
+vellum-widgets = { workspace = true }
+
+vellum-platform = { workspace = true, default-features = false, optional = true }
+vellum-app = { workspace = true, optional = true }
+
+bytemuck = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+
+[dev-dependencies]
+vellum-test = { workspace = true }
+
+[[example]]
+name = "gallery"
+path = "../../examples/gallery.rs"
+required-features = ["app"]
+
+[[example]]
+name = "studio_mixer"
+path = "../../examples/studio_mixer.rs"
+required-features = ["app"]
+
+[[example]]
+name = "dashboard"
+path = "../../examples/dashboard.rs"
+required-features = ["app"]

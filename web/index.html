@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0709" />
+  <meta name="color-scheme" content="dark light" />
+  <meta
+    name="description"
+    content="Vellum MK-IV — 100% pure-Rust GPU-accelerated UI framework built on wgpu, taffy, and cosmic-text. Live WebGPU/WebGL2 tactical HUD & multi-app WASM showcase."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='10,2 62,2 62,54 54,62 2,62 2,10' fill='%230B0709' stroke='%23E0303C' stroke-width='3'/%3E%3Crect x='14' y='2' width='18' height='3' fill='%23FFB22E'/%3E%3Ccircle cx='32' cy='32' r='19' fill='none' stroke='%23E0303C' stroke-width='4' stroke-dasharray='26 10'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%23FFB22E' stroke-width='2.5' stroke-dasharray='18 8'/%3E%3Cpolygon points='32,23 39,36 25,36' fill='none' stroke='%23FFB22E' stroke-width='2.5' stroke-linejoin='miter'/%3E%3C/svg%3E"
+  />
+  <title>VELLUM // MK-IV — Pure-Rust GPU UI Framework (Live WASM Showcase)</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0B0709;
+      color: #DCE3E8;
+      font-family: "Oxanium", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      -webkit-font-smoothing: antialiased;
+      touch-action: none;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #vellum-canvas {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #vellum-ime {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      border: 0;
+      padding: 0;
+      font-size: 16px;
+      pointer-events: none;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
+    }
+    #vellum-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background:
+        radial-gradient(ellipse 58% 46% at 50% 42%, rgba(224, 48, 60, 0.16), transparent 70%),
+        repeating-linear-gradient(90deg, rgba(224, 48, 60, 0.06) 0 1px, transparent 1px 48px),
+        repeating-linear-gradient(0deg, rgba(224, 48, 60, 0.06) 0 1px, transparent 1px 48px),
+        #0B0709;
+      color: #DCE3E8;
+      z-index: 10;
+      transition: opacity 220ms ease-out;
+    }
+    #vellum-boot.ready {
+      opacity: 0;
+      pointer-events: none;
+      display: none;
+    }
+    .boot-rail {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: rgba(224, 48, 60, 0.45);
+      overflow: hidden;
+    }
+    .boot-rail-cap {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 72px;
+      height: 3px;
+      background: #FFB22E;
+    }
+    .boot-rail-pulse {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 84px;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, #FFB22E, transparent);
+      animation: bootSweep 3.8s linear infinite;
+    }
+    @keyframes bootSweep {
+      0%   { transform: translateX(-100px); }
+      100% { transform: translateX(100vw); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .boot-rail-pulse { animation: none; display: none; }
+    }
+    .boot-frame {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      max-width: 460px;
+      width: 100%;
+      padding: 28px 28px 24px;
+      background: rgba(22, 14, 17, 0.92);
+      border: 1px solid rgba(224, 48, 60, 0.62);
+      clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+      box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 92, 102, 0.22);
+    }
+    .boot-cap {
+      position: absolute;
+      top: 0;
+      left: 22px;
+      width: 60px;
+      height: 3px;
+      background: #FFB22E;
+    }
+    .boot-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      color: #FFB22E;
+      text-transform: uppercase;
+    }
+    #vellum-boot h1 {
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #FFE0E2;
+      text-transform: uppercase;
+    }
+    #vellum-boot p {
+      max-width: 40ch;
+      text-align: center;
+      font-size: 0.86rem;
+      line-height: 1.5;
+      color: #B09CA2;
+    }
+    #vellum-boot .boot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      background: rgba(224, 48, 60, 0.14);
+      border: 1px solid rgba(224, 48, 60, 0.52);
+      clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+      color: #FF5C66;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .boot-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #FFB22E;
+      box-shadow: 0 0 8px #FFB22E;
+    }
+    #vellum-boot .boot-error {
+      display: none;
+      margin-top: 4px;
+      width: 100%;
+      padding: 12px 14px;
+      background: #2D1116;
+      border: 1px solid rgba(255, 77, 90, 0.58);
+      color: #FFE0E2;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <canvas
+    id="vellum-canvas"
+    tabindex="0"
+    role="application"
+    aria-label="Vellum MK-IV Pure-Rust and WebAssembly GPU Tactical HUD Showcase"
+  ></canvas>
+
+  <input
+    id="vellum-ime"
+    type="text"
+    autocomplete="off"
+    autocorrect="off"
+    autocapitalize="off"
+    spellcheck="false"
+    aria-hidden="true"
+    tabindex="-1"
+  />
+
+  <div id="vellum-boot" role="status" aria-live="polite">
+    <div class="boot-rail">
+      <div class="boot-rail-cap"></div>
+      <div class="boot-rail-pulse"></div>
+    </div>
+    <div class="boot-frame">
+      <div class="boot-cap"></div>
+      <div class="boot-tag">TIBERIUS // MK-IV GPU SHOWCASE</div>
+      <h1>VELLUM</h1>
+      <p id="vellum-boot-msg">Initializing pure-Rust WebGPU / WebGL2 renderer and compiling analytical SDF &amp; FX shaders in WebAssembly…</p>
+      <div class="boot-pill" id="vellum-boot-badge"><span class="boot-dot"></span>100% RUST + WASM · WGPU</div>
+      <pre class="boot-error" id="vellum-boot-error"></pre>
+    </div>
+  </div>
+
+  <div id="vellum-a11y-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <noscript>
+    <div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px;background:#0B0709;color:#DCE3E8;text-align:center;font-family:monospace;">
+      <h1 style="color:#FFE0E2;letter-spacing:0.12em;">VELLUM // WEBASSEMBLY REQUIRED</h1>
+      <p style="max-width:48ch;color:#B09CA2;">
+        This showcase is rendered 100% in Rust + WebAssembly using Vellum's live wgpu GPU renderer.
+        Enable JavaScript and WebAssembly to launch the tactical GPU cockpit.
+      </p>
+    </div>
+  </noscript>
+
+  <script type="module">
+    import init from './pkg/vellum_web.js';
+    init().catch((err) => {
+      const box = document.getElementById('vellum-boot-error');
+      const msg = document.getElementById('vellum-boot-msg');
+      if (msg) msg.textContent = 'Unable to initialize Vellum WebGPU / WebGL2 GPU surface.';
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = String(err && err.stack ? err.stack : err);
+      }
+    });
+  </script>
+</body>
+</html>

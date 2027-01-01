@@ -1,0 +1,28 @@
+[package]
+name = "vellum-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Platform-hardened application lifecycle, GPU backend recovery, startup focus guard, telemetry, inset merging, and input translation core for Vellum"
+
+[dependencies]
+pollster = { workspace = true }
+serde = { workspace = true }
+vellum-anim = { workspace = true }
+vellum-core = { workspace = true }
+vellum-platform = { workspace = true }
+vellum-render = { workspace = true }
+vellum-text = { workspace = true }
+vellum-theme = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-game-activity"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["metal", "wgsl"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
