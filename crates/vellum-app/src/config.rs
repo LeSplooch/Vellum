@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use vellum_core::{ColorScheme, Size};
+use vellum_core::{ColorScheme, Rect, Size};
 use vellum_text::FontConfig;
 use winit::event_loop::EventLoopProxy;
 
@@ -378,6 +378,208 @@ impl WindowSpec {
     /// Sets whether transparent compositing is enabled.
     pub fn with_transparent(mut self, transparent: bool) -> Self {
         self.transparent = transparent;
+        self
+    }
+}
+
+/// Layer-shell z-layer for desktop overlay surfaces (`zwlr_layer_shell_v1` on Wayland,
+/// always-on-top window level fallback elsewhere).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum OverlayLayer {
+    Background,
+    Bottom,
+    Top,
+    #[default]
+    Overlay,
+}
+
+/// Keyboard focus policy for overlay surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum OverlayKeyboardMode {
+    /// Never steals keyboard focus from the underlying application or game.
+    #[default]
+    None,
+    /// Accepts keyboard input when clicked or focused on demand.
+    OnDemand,
+    /// Exclusive keyboard grab (reserved for lockscreens / command launchers).
+    Exclusive,
+}
+
+/// Edge-anchoring flags for desktop overlay surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayAnchor {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl OverlayAnchor {
+    pub const NONE: Self = Self {
+        top: false,
+        bottom: false,
+        left: false,
+        right: false,
+    };
+    pub const TOP_LEFT: Self = Self {
+        top: true,
+        bottom: false,
+        left: true,
+        right: false,
+    };
+    pub const TOP_RIGHT: Self = Self {
+        top: true,
+        bottom: false,
+        left: false,
+        right: true,
+    };
+    pub const BOTTOM_LEFT: Self = Self {
+        top: false,
+        bottom: true,
+        left: true,
+        right: false,
+    };
+    pub const BOTTOM_RIGHT: Self = Self {
+        top: false,
+        bottom: true,
+        left: false,
+        right: true,
+    };
+    pub const LEFT_FULL: Self = Self {
+        top: true,
+        bottom: true,
+        left: true,
+        right: false,
+    };
+    pub const RIGHT_FULL: Self = Self {
+        top: true,
+        bottom: true,
+        left: false,
+        right: true,
+    };
+}
+
+impl Default for OverlayAnchor {
+    fn default() -> Self {
+        Self::TOP_RIGHT
+    }
+}
+
+/// Logical-pixel margins from anchored monitor edges for desktop overlay surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct OverlayMargins {
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub left: i32,
+}
+
+impl OverlayMargins {
+    pub const ZERO: Self = Self {
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+    };
+
+    pub const fn new(top: i32, right: i32, bottom: i32, left: i32) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub const fn uniform(px: i32) -> Self {
+        Self {
+            top: px,
+            right: px,
+            bottom: px,
+            left: px,
+        }
+    }
+}
+
+/// Configuration for floating desktop HUDs and native Wayland `zwlr_layer_shell_v1` overlays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverlaySurfaceConfig {
+    /// Compositor namespace identifying the overlay surface.
+    pub namespace: String,
+    /// Target compositor layer (`Overlay` floats above fullscreen apps/games).
+    pub layer: OverlayLayer,
+    /// Anchored monitor edges.
+    pub anchor: OverlayAnchor,
+    /// Logical margins from the anchored edges.
+    pub margins: OverlayMargins,
+    /// Keyboard focus interactivity mode (defaults to [`OverlayKeyboardMode::None`]).
+    pub keyboard_mode: OverlayKeyboardMode,
+    /// Wayland exclusive zone (`-1` ignores panels and floats over fullscreen windows).
+    pub exclusive_zone: i32,
+    /// Whether the overlay surface should map immediately at startup.
+    pub initial_visible: bool,
+    /// Optional interactive input region in surface-local logical coordinates.
+    /// `None` accepts pointer input everywhere; `Some(vec![])` is full click-through;
+    /// `Some(rects)` restricts pointer hit-testing to those rectangles.
+    pub input_region: Option<Vec<Rect>>,
+}
+
+impl Default for OverlaySurfaceConfig {
+    fn default() -> Self {
+        Self {
+            namespace: String::from("vellum-overlay"),
+            layer: OverlayLayer::Overlay,
+            anchor: OverlayAnchor::TOP_RIGHT,
+            margins: OverlayMargins::new(12, 12, 0, 0),
+            keyboard_mode: OverlayKeyboardMode::None,
+            exclusive_zone: -1,
+            initial_visible: true,
+            input_region: None,
+        }
+    }
+}
+
+impl OverlaySurfaceConfig {
+    /// Creates an [`OverlaySurfaceConfig`] with the given compositor `namespace`.
+    pub fn new(namespace: impl Into<String>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_layer(mut self, layer: OverlayLayer) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    pub fn with_anchor(mut self, anchor: OverlayAnchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    pub fn with_margins(mut self, margins: OverlayMargins) -> Self {
+        self.margins = margins;
+        self
+    }
+
+    pub fn with_keyboard_mode(mut self, mode: OverlayKeyboardMode) -> Self {
+        self.keyboard_mode = mode;
+        self
+    }
+
+    pub fn with_exclusive_zone(mut self, zone: i32) -> Self {
+        self.exclusive_zone = zone;
+        self
+    }
+
+    pub fn with_initial_visible(mut self, visible: bool) -> Self {
+        self.initial_visible = visible;
+        self
+    }
+
+    pub fn with_input_region(mut self, region: Option<Vec<Rect>>) -> Self {
+        self.input_region = region;
         self
     }
 }

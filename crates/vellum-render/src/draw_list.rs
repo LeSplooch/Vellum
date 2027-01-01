@@ -1741,4 +1741,115 @@ impl DrawList {
             clip_rect: self.current_clip(),
         });
     }
+
+    /// Draws an analytical anti-aliased solid circle centered at `(cx, cy)` with logical `radius`.
+    pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, fill: Color) {
+        if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.05 {
+            return;
+        }
+        let d = radius * 2.0;
+        self.rect_rounded(
+            Rect::new(cx - radius, cy - radius, d, d),
+            CornerRadii::all(radius),
+            fill,
+        );
+    }
+
+    /// Draws an analytical anti-aliased circle centered at `(cx, cy)` with optional fill and stroke.
+    pub fn circle_outlined(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        fill: Color,
+        border_w: f32,
+        border_color: Color,
+    ) {
+        if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.05 {
+            return;
+        }
+        let d = radius * 2.0;
+        self.rect_bordered(
+            Rect::new(cx - radius, cy - radius, d, d),
+            CornerRadii::all(radius),
+            fill,
+            border_w.max(0.0),
+            border_color,
+        );
+    }
+
+    /// Draws a smooth anti-aliased circular arc centered at `(cx, cy)` from `start_angle`
+    /// sweeping by signed `sweep_angle` radians using zero-allocation FX mode 10 line segments.
+    ///
+    /// Useful for curved graph connectors, node-tree arcs, and custom vector overlays without
+    /// consuming additional GPU shader registers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc_polyline(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        start_angle: f32,
+        sweep_angle: f32,
+        width: f32,
+        color: Color,
+    ) {
+        if color.a <= 0.001
+            || !cx.is_finite()
+            || !cy.is_finite()
+            || !radius.is_finite()
+            || !start_angle.is_finite()
+            || !sweep_angle.is_finite()
+            || radius <= 0.25
+            || sweep_angle.abs() <= 1e-4
+        {
+            return;
+        }
+        let arc_len = radius * sweep_angle.abs();
+        let segments = ((arc_len / 5.5).ceil() as usize).clamp(4, 48);
+        let step = sweep_angle / segments as f32;
+        let mut prev_x = cx + radius * start_angle.cos();
+        let mut prev_y = cy + radius * start_angle.sin();
+        for i in 1..=segments {
+            let ang = start_angle + step * i as f32;
+            let nx = cx + radius * ang.cos();
+            let ny = cy + radius * ang.sin();
+            self.line_segment(prev_x, prev_y, nx, ny, width, color);
+            prev_x = nx;
+            prev_y = ny;
+        }
+    }
+}
+
+#[cfg(test)]
+mod vector_primitive_tests {
+    use super::*;
+
+    #[test]
+    fn circle_and_arc_polyline_emit_expected_ops_and_reject_degenerate_inputs() {
+        let mut dl = DrawList::new(400.0, 300.0, 1.0);
+        dl.circle(100.0, 100.0, 12.0, Color::WHITE);
+        dl.circle_outlined(140.0, 100.0, 16.0, Color::TRANSPARENT, 2.0, Color::from_hex(0xFFD07D));
+        assert_eq!(dl.sdf_cmds.len(), 2);
+
+        dl.arc_polyline(
+            200.0,
+            150.0,
+            60.0,
+            0.0,
+            std::f32::consts::FRAC_PI_2,
+            2.0,
+            Color::from_hex(0x9FF0D1),
+        );
+        assert!(dl.fx_cmds.len() >= 4 && dl.fx_cmds.len() <= 48);
+
+        // Degenerate / NaN / transparent inputs are safely ignored
+        let before = dl.len();
+        dl.circle(f32::NAN, 10.0, 5.0, Color::WHITE);
+        dl.circle(10.0, 10.0, 0.0, Color::WHITE);
+        dl.arc_polyline(10.0, 10.0, -5.0, 0.0, 1.0, 2.0, Color::WHITE);
+        dl.arc_polyline(10.0, 10.0, 40.0, 0.0, 0.0, 2.0, Color::WHITE);
+        dl.arc_polyline(10.0, 10.0, 40.0, 0.0, 1.0, 2.0, Color::TRANSPARENT);
+        assert_eq!(dl.len(), before);
+    }
 }

@@ -29,6 +29,8 @@ pub mod keymap;
 pub mod runner;
 pub mod surface_recovery;
 pub mod telemetry;
+#[cfg(target_os = "linux")]
+pub mod wayland_overlay;
 
 pub use app_trait::{AppError, VellumApp};
 pub use backend::{
@@ -38,7 +40,8 @@ pub use backend::{
 };
 pub use config::{
     AppConfig, AppUserEvent, DEFAULT_ATLAS_SIZE, DEFAULT_CONTINUOUS_FX_HZ, DEFAULT_INITIAL_SIZE,
-    DEFAULT_MIN_SIZE, WakeProxy, WindowId, WindowSpec,
+    DEFAULT_MIN_SIZE, OverlayAnchor, OverlayKeyboardMode, OverlayLayer, OverlayMargins,
+    OverlaySurfaceConfig, WakeProxy, WindowId, WindowSpec,
 };
 pub use focus_guard::{
     AndroidUserEventDecision, DELIBERATE_POINTER_MOVE_PX, STARTUP_FOCUS_GUARD_WINDOW,
@@ -68,8 +71,8 @@ pub use runner::{
 pub use runner::{push_ios_ui_event, set_ios_window_ready_hook};
 pub use runner::{
     ActiveSurface, GpuContext, HeadlessFrameResult, HeadlessRunner, Runner,
-    is_android_activity_foreground, refresh_hz_from_millihertz, run_desktop, select_alpha_mode,
-    should_render_frame,
+    is_android_activity_foreground, refresh_hz_from_millihertz, run_desktop, run_overlay,
+    select_alpha_mode, should_render_frame,
 };
 pub use surface_recovery::{
     RecoveryAction, ReuseSurfaceDecision, SurfaceErrorDecision, SurfaceErrorKind,

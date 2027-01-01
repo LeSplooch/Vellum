@@ -13,7 +13,9 @@ use vellum_render::{DrawList, IconRegistry, Renderer, TextureAtlas};
 use vellum_text::TextEngine;
 use vellum_theme::Theme;
 
-use crate::config::{WakeProxy, WindowId, WindowSpec};
+use crate::config::{
+    OverlayAnchor, OverlayKeyboardMode, OverlayMargins, WakeProxy, WindowId, WindowSpec,
+};
 
 /// Queued window or lifecycle action emitted from [`EventCtx`] or [`FrameCtx`].
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +38,39 @@ pub enum WindowAction {
     },
     /// Request focusing and raising `window_id`.
     FocusWindow(WindowId),
+    /// Request showing or hiding `window_id` (maps/unmaps overlay surfaces cleanly).
+    SetVisible {
+        window_id: WindowId,
+        visible: bool,
+    },
+    /// Request resizing `window_id` to a logical size in dp.
+    SetSize {
+        window_id: WindowId,
+        size: Size,
+    },
+    /// Request positioning `window_id` at logical `(x, y)` coordinates relative to its monitor.
+    SetPosition {
+        window_id: WindowId,
+        x: i32,
+        y: i32,
+    },
+    /// Request updating layer-shell anchor edges and margins on an overlay surface.
+    SetOverlayAnchor {
+        window_id: WindowId,
+        anchor: OverlayAnchor,
+        margins: OverlayMargins,
+    },
+    /// Request setting the pointer input region (`None` = full surface, `Some(vec![])` = full
+    /// click-through, `Some(rects)` = partial click-through accepting input only inside `rects`).
+    SetInputRegion {
+        window_id: WindowId,
+        rects: Option<Vec<Rect>>,
+    },
+    /// Request changing the keyboard interactivity policy on an overlay surface.
+    SetOverlayKeyboardMode {
+        window_id: WindowId,
+        mode: OverlayKeyboardMode,
+    },
     /// Request clean termination of the application event loop.
     Exit,
 }
@@ -109,6 +144,53 @@ impl WindowActionQueue {
         self.actions.push(WindowAction::FocusWindow(window_id));
     }
 
+    /// Enqueues [`WindowAction::SetVisible`] for `window_id`.
+    pub fn set_visible(&mut self, window_id: WindowId, visible: bool) {
+        self.actions.push(WindowAction::SetVisible {
+            window_id,
+            visible,
+        });
+    }
+
+    /// Enqueues [`WindowAction::SetSize`] for `window_id`.
+    pub fn set_size(&mut self, window_id: WindowId, size: Size) {
+        self.actions.push(WindowAction::SetSize { window_id, size });
+    }
+
+    /// Enqueues [`WindowAction::SetPosition`] for `window_id`.
+    pub fn set_position(&mut self, window_id: WindowId, x: i32, y: i32) {
+        self.actions
+            .push(WindowAction::SetPosition { window_id, x, y });
+    }
+
+    /// Enqueues [`WindowAction::SetOverlayAnchor`] for `window_id`.
+    pub fn set_overlay_anchor(
+        &mut self,
+        window_id: WindowId,
+        anchor: OverlayAnchor,
+        margins: OverlayMargins,
+    ) {
+        self.actions.push(WindowAction::SetOverlayAnchor {
+            window_id,
+            anchor,
+            margins,
+        });
+    }
+
+    /// Enqueues [`WindowAction::SetInputRegion`] for `window_id`.
+    pub fn set_input_region(&mut self, window_id: WindowId, rects: Option<Vec<Rect>>) {
+        self.actions
+            .push(WindowAction::SetInputRegion { window_id, rects });
+    }
+
+    /// Enqueues [`WindowAction::SetOverlayKeyboardMode`] for `window_id`.
+    pub fn set_overlay_keyboard_mode(&mut self, window_id: WindowId, mode: OverlayKeyboardMode) {
+        self.actions.push(WindowAction::SetOverlayKeyboardMode {
+            window_id,
+            mode,
+        });
+    }
+
     /// Enqueues a pre-built [`WindowAction`], advancing the allocator past any explicit spawn ID.
     pub fn push(&mut self, action: WindowAction) {
         if let WindowAction::Spawn { id, .. } = &action {
@@ -174,6 +256,7 @@ pub struct EventCtx<'a> {
     pub focus: &'a mut FocusManager,
     pub theme: &'a mut Theme,
     pub wake_proxy: &'a WakeProxy,
+    monitor_size: Option<Size>,
     redraw_requested: bool,
     actions: &'a mut WindowActionQueue,
 }
@@ -194,9 +277,21 @@ impl<'a> EventCtx<'a> {
             focus,
             theme,
             wake_proxy,
+            monitor_size: None,
             redraw_requested: false,
             actions,
         }
+    }
+
+    /// Attaches the active monitor's logical dimensions in dp.
+    pub const fn with_monitor_size(mut self, monitor_size: Option<Size>) -> Self {
+        self.monitor_size = monitor_size;
+        self
+    }
+
+    /// Returns the active monitor's logical dimensions in dp when reported by the host.
+    pub const fn monitor_size(&self) -> Option<Size> {
+        self.monitor_size
     }
 
     /// Marks the active window dirty so a redraw is scheduled even if `on_event` returns `false`.
@@ -239,6 +334,41 @@ impl<'a> EventCtx<'a> {
         self.actions.focus_window(window_id);
     }
 
+    /// Queues showing or hiding `window_id`.
+    pub fn set_visible(&mut self, window_id: WindowId, visible: bool) {
+        self.actions.set_visible(window_id, visible);
+    }
+
+    /// Queues resizing `window_id` to logical `size`.
+    pub fn set_size(&mut self, window_id: WindowId, size: Size) {
+        self.actions.set_size(window_id, size);
+    }
+
+    /// Queues moving `window_id` to logical `(x, y)` coordinates.
+    pub fn set_position(&mut self, window_id: WindowId, x: i32, y: i32) {
+        self.actions.set_position(window_id, x, y);
+    }
+
+    /// Queues updating overlay anchor edges and margins on `window_id`.
+    pub fn set_overlay_anchor(
+        &mut self,
+        window_id: WindowId,
+        anchor: OverlayAnchor,
+        margins: OverlayMargins,
+    ) {
+        self.actions.set_overlay_anchor(window_id, anchor, margins);
+    }
+
+    /// Queues setting the pointer hit-test input region on `window_id`.
+    pub fn set_input_region(&mut self, window_id: WindowId, rects: Option<Vec<Rect>>) {
+        self.actions.set_input_region(window_id, rects);
+    }
+
+    /// Queues changing the overlay keyboard interactivity mode on `window_id`.
+    pub fn set_overlay_keyboard_mode(&mut self, window_id: WindowId, mode: OverlayKeyboardMode) {
+        self.actions.set_overlay_keyboard_mode(window_id, mode);
+    }
+
     /// Exposes the underlying [`WindowActionQueue`] for adapter forwarding.
     pub fn actions_mut(&mut self) -> &mut WindowActionQueue {
         self.actions
@@ -251,28 +381,112 @@ impl<'a> EventCtx<'a> {
 }
 
 /// Lightweight non-GPU context passed to [`crate::VellumApp::update_background`]
-/// when the application is suspended or unfocused without touching any GPU surface.
+/// when the application is suspended, hidden, or unfocused without touching any GPU surface.
 pub struct BackgroundCtx<'a> {
     pub wake_proxy: &'a WakeProxy,
     pub time_s: f64,
     pub dt: f32,
+    monitor_size: Option<Size>,
     exit_requested: bool,
+    redraw_requested: bool,
+    actions: Option<&'a mut WindowActionQueue>,
 }
 
 impl<'a> BackgroundCtx<'a> {
-    /// Creates a new [`BackgroundCtx`].
+    /// Creates a new [`BackgroundCtx`] without an attached action queue.
     pub fn new(wake_proxy: &'a WakeProxy, time_s: f64, dt: f32) -> Self {
         Self {
             wake_proxy,
             time_s,
             dt,
+            monitor_size: None,
             exit_requested: false,
+            redraw_requested: false,
+            actions: None,
+        }
+    }
+
+    /// Creates a [`BackgroundCtx`] wired to a live [`WindowActionQueue`] and optional monitor size
+    /// so background ticks can show/hide, resize, or reposition overlay windows.
+    pub fn with_actions(
+        wake_proxy: &'a WakeProxy,
+        time_s: f64,
+        dt: f32,
+        actions: &'a mut WindowActionQueue,
+        monitor_size: Option<Size>,
+    ) -> Self {
+        Self {
+            wake_proxy,
+            time_s,
+            dt,
+            monitor_size,
+            exit_requested: false,
+            redraw_requested: false,
+            actions: Some(actions),
+        }
+    }
+
+    /// Returns the active monitor's logical size in dp when known by the host runner.
+    pub const fn monitor_size(&self) -> Option<Size> {
+        self.monitor_size
+    }
+
+    /// Marks the active window dirty so a redraw runs when visible.
+    pub fn request_redraw(&mut self) {
+        self.redraw_requested = true;
+    }
+
+    /// Returns `true` if [`Self::request_redraw`] was called.
+    pub const fn redraw_requested(&self) -> bool {
+        self.redraw_requested
+    }
+
+    /// Queues showing or hiding `window_id` from a background update.
+    pub fn set_visible(&mut self, window_id: WindowId, visible: bool) {
+        if let Some(ref mut q) = self.actions {
+            q.set_visible(window_id, visible);
+        }
+    }
+
+    /// Queues resizing `window_id` from a background update.
+    pub fn set_size(&mut self, window_id: WindowId, size: Size) {
+        if let Some(ref mut q) = self.actions {
+            q.set_size(window_id, size);
+        }
+    }
+
+    /// Queues positioning `window_id` from a background update.
+    pub fn set_position(&mut self, window_id: WindowId, x: i32, y: i32) {
+        if let Some(ref mut q) = self.actions {
+            q.set_position(window_id, x, y);
+        }
+    }
+
+    /// Queues updating overlay anchors and margins from a background update.
+    pub fn set_overlay_anchor(
+        &mut self,
+        window_id: WindowId,
+        anchor: OverlayAnchor,
+        margins: OverlayMargins,
+    ) {
+        if let Some(ref mut q) = self.actions {
+            q.set_overlay_anchor(window_id, anchor, margins);
+        }
+    }
+
+    /// Queues updating the pointer input region from a background update.
+    pub fn set_input_region(&mut self, window_id: WindowId, rects: Option<Vec<Rect>>) {
+        if let Some(ref mut q) = self.actions {
+            q.set_input_region(window_id, rects);
         }
     }
 
     /// Requests clean exit of the event loop on the next iteration.
     pub fn request_exit(&mut self) {
         self.exit_requested = true;
+        if let Some(ref mut q) = self.actions {
+            q.request_exit();
+        }
     }
 
     /// Returns `true` if [`Self::request_exit`] was called.
@@ -316,6 +530,7 @@ pub struct FrameCtx<'a> {
     pub a11y: &'a mut A11yTree,
     pub anim: &'a mut AnimBank,
     pub wake_proxy: &'a WakeProxy,
+    monitor_size: Option<Size>,
     cursor: CursorKind,
     clear_color: Option<Color>,
     redraw_requested: bool,
@@ -372,6 +587,7 @@ impl<'a> FrameCtx<'a> {
             a11y,
             anim,
             wake_proxy,
+            monitor_size: None,
             cursor: CursorKind::Default,
             clear_color: None,
             redraw_requested: false,
@@ -380,6 +596,17 @@ impl<'a> FrameCtx<'a> {
             next_redraw_deadline: None,
             actions,
         }
+    }
+
+    /// Attaches the active monitor's logical dimensions in dp (used by desktop/overlay runners).
+    pub const fn with_monitor_size(mut self, monitor_size: Option<Size>) -> Self {
+        self.monitor_size = monitor_size;
+        self
+    }
+
+    /// Returns the active monitor's logical dimensions in dp when reported by the host.
+    pub const fn monitor_size(&self) -> Option<Size> {
+        self.monitor_size
     }
 
     /// Returns the full logical viewport rectangle `(0, 0, viewport.width, viewport.height)`.
@@ -476,6 +703,41 @@ impl<'a> FrameCtx<'a> {
     /// Queues focusing and raising `window_id`.
     pub fn focus_window(&mut self, window_id: WindowId) {
         self.actions.focus_window(window_id);
+    }
+
+    /// Queues showing or hiding `window_id`.
+    pub fn set_visible(&mut self, window_id: WindowId, visible: bool) {
+        self.actions.set_visible(window_id, visible);
+    }
+
+    /// Queues resizing `window_id` to logical `size`.
+    pub fn set_size(&mut self, window_id: WindowId, size: Size) {
+        self.actions.set_size(window_id, size);
+    }
+
+    /// Queues positioning `window_id` at logical `(x, y)` coordinates.
+    pub fn set_position(&mut self, window_id: WindowId, x: i32, y: i32) {
+        self.actions.set_position(window_id, x, y);
+    }
+
+    /// Queues updating overlay anchor edges and margins on `window_id`.
+    pub fn set_overlay_anchor(
+        &mut self,
+        window_id: WindowId,
+        anchor: OverlayAnchor,
+        margins: OverlayMargins,
+    ) {
+        self.actions.set_overlay_anchor(window_id, anchor, margins);
+    }
+
+    /// Queues setting the pointer hit-test input region on `window_id`.
+    pub fn set_input_region(&mut self, window_id: WindowId, rects: Option<Vec<Rect>>) {
+        self.actions.set_input_region(window_id, rects);
+    }
+
+    /// Queues changing the overlay keyboard interactivity mode on `window_id`.
+    pub fn set_overlay_keyboard_mode(&mut self, window_id: WindowId, mode: OverlayKeyboardMode) {
+        self.actions.set_overlay_keyboard_mode(window_id, mode);
     }
 
     /// Exposes the underlying [`WindowActionQueue`] for adapter forwarding.
@@ -589,5 +851,75 @@ mod tests {
         ]);
         assert_eq!(q.len(), 5);
         assert_eq!(q.actions()[4], WindowAction::FocusWindow(next));
+    }
+
+    #[test]
+    fn overlay_actions_and_background_ctx_enqueue_visibility_anchor_size_and_input_region() {
+        let wake = WakeProxy::noop();
+        let mut q = WindowActionQueue::new();
+        {
+            let mut bg = BackgroundCtx::with_actions(
+                &wake,
+                1.5,
+                0.016,
+                &mut q,
+                Some(Size::new(2560.0, 1440.0)),
+            );
+            assert_eq!(bg.monitor_size(), Some(Size::new(2560.0, 1440.0)));
+            bg.set_visible(WindowId::PRIMARY, true);
+            bg.set_size(WindowId::PRIMARY, Size::new(410.0, 620.0));
+            bg.set_position(WindowId::PRIMARY, 120, 48);
+            bg.set_overlay_anchor(
+                WindowId::PRIMARY,
+                OverlayAnchor::TOP_LEFT,
+                OverlayMargins::new(12, 0, 0, 12),
+            );
+            bg.set_input_region(
+                WindowId::PRIMARY,
+                Some(vec![Rect::new(0.0, 0.0, 410.0, 42.0)]),
+            );
+            bg.request_redraw();
+            assert!(bg.redraw_requested());
+            assert!(!bg.exit_requested());
+        }
+        let actions = q.drain();
+        assert_eq!(actions.len(), 5);
+        assert_eq!(
+            actions[0],
+            WindowAction::SetVisible {
+                window_id: WindowId::PRIMARY,
+                visible: true,
+            }
+        );
+        assert_eq!(
+            actions[1],
+            WindowAction::SetSize {
+                window_id: WindowId::PRIMARY,
+                size: Size::new(410.0, 620.0),
+            }
+        );
+        assert_eq!(
+            actions[2],
+            WindowAction::SetPosition {
+                window_id: WindowId::PRIMARY,
+                x: 120,
+                y: 48,
+            }
+        );
+        assert_eq!(
+            actions[3],
+            WindowAction::SetOverlayAnchor {
+                window_id: WindowId::PRIMARY,
+                anchor: OverlayAnchor::TOP_LEFT,
+                margins: OverlayMargins::new(12, 0, 0, 12),
+            }
+        );
+        assert_eq!(
+            actions[4],
+            WindowAction::SetInputRegion {
+                window_id: WindowId::PRIMARY,
+                rects: Some(vec![Rect::new(0.0, 0.0, 410.0, 42.0)]),
+            }
+        );
     }
 }

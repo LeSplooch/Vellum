@@ -19,7 +19,7 @@ use vellum_text::TextEngine;
 use vellum_theme::Theme;
 use winit::application::ApplicationHandler;
 #[cfg(not(target_os = "ios"))]
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, TouchPhase, WindowEvent};
 #[cfg(not(target_os = "ios"))]
 use winit::event_loop::ControlFlow;
@@ -36,7 +36,9 @@ use crate::backend::{
     clamp_atlas_dim, configure_surface_checked, required_device_limits, select_present_policy,
     select_surface_format,
 };
-use crate::config::{AppConfig, AppUserEvent, WakeProxy, WindowId, WindowSpec};
+use crate::config::{
+    AppConfig, AppUserEvent, OverlaySurfaceConfig, WakeProxy, WindowId, WindowSpec,
+};
 #[cfg(target_os = "android")]
 use crate::focus_guard::{decide_android_user_event, should_accept_android_focus_event};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -640,6 +642,23 @@ impl<A: VellumApp> Runner<A> {
         self.dispatch_primary_event(UiEvent::ThemeChanged(scheme), event_loop);
     }
 
+    fn primary_monitor_logical_size(&self) -> Option<Size> {
+        let mon = self
+            .active_surface
+            .as_ref()
+            .and_then(|s| s.window.current_monitor().or_else(|| s.window.primary_monitor()))?;
+        let phys = mon.size();
+        let scale = mon.scale_factor().max(0.5) as f32;
+        if phys.width > 0 && phys.height > 0 {
+            Some(Size::new(
+                phys.width as f32 / scale,
+                phys.height as f32 / scale,
+            ))
+        } else {
+            None
+        }
+    }
+
     fn run_background_update(&mut self, event_loop: &ActiveEventLoop) {
         if !self.initialized {
             return;
@@ -651,9 +670,24 @@ impl<A: VellumApp> Runner<A> {
             .clamp(0.0, 0.25);
         self.last_background_tick = now;
         let time_s = now.saturating_duration_since(self.start_time).as_secs_f64();
-        let mut bg = BackgroundCtx::new(&self.wake, time_s, dt);
-        self.app.update_background(&mut bg);
-        if bg.exit_requested() {
+        let mon_sz = self.primary_monitor_logical_size();
+        let (exit_req, redraw_req) = {
+            let mut bg = BackgroundCtx::with_actions(
+                &self.wake,
+                time_s,
+                dt,
+                &mut self.actions,
+                mon_sz,
+            );
+            self.app.update_background(&mut bg);
+            (bg.exit_requested(), bg.redraw_requested())
+        };
+        if redraw_req {
+            self.scheduler.mark_dirty();
+            self.request_primary_redraw();
+        }
+        self.process_window_actions(event_loop);
+        if exit_req {
             event_loop.exit();
         }
     }
@@ -1299,6 +1333,120 @@ impl<A: VellumApp> Runner<A> {
                     #[cfg(any(target_os = "android", target_os = "ios"))]
                     let _ = window_id;
                 }
+                WindowAction::SetVisible { window_id, visible } => {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        if window_id.is_primary() {
+                            if let Some(ref surf) = self.active_surface {
+                                surf.window.set_visible(visible);
+                                if visible {
+                                    self.forced_redraw = true;
+                                    self.scheduler.mark_dirty();
+                                    self.request_primary_redraw();
+                                }
+                            }
+                        } else if let Some(&winit_id) = self.logical_to_winit.get(&window_id)
+                            && let Some(aux) = self.auxiliary_windows.get_mut(&winit_id)
+                        {
+                            aux.surface.window.set_visible(visible);
+                            if visible {
+                                aux.forced_redraw = true;
+                                aux.dirty = true;
+                                self.request_aux_redraw(winit_id);
+                            }
+                        }
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let _ = (window_id, visible);
+                }
+                WindowAction::SetSize { window_id, size } => {
+                    #[cfg(not(target_os = "ios"))]
+                    {
+                        let logical = LogicalSize::new(
+                            size.width.max(1.0) as f64,
+                            size.height.max(1.0) as f64,
+                        );
+                        if window_id.is_primary() {
+                            if let Some(ref surf) = self.active_surface {
+                                let _ = surf.window.request_inner_size(logical);
+                            }
+                        } else if let Some(&winit_id) = self.logical_to_winit.get(&window_id)
+                            && let Some(aux) = self.auxiliary_windows.get(&winit_id)
+                        {
+                            let _ = aux.surface.window.request_inner_size(logical);
+                        }
+                    }
+                    #[cfg(target_os = "ios")]
+                    let _ = (window_id, size);
+                }
+                WindowAction::SetPosition { window_id, x, y } => {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        let pos = LogicalPosition::new(x, y);
+                        if window_id.is_primary() {
+                            if let Some(ref surf) = self.active_surface {
+                                surf.window.set_outer_position(pos);
+                            }
+                        } else if let Some(&winit_id) = self.logical_to_winit.get(&window_id)
+                            && let Some(aux) = self.auxiliary_windows.get(&winit_id)
+                        {
+                            aux.surface.window.set_outer_position(pos);
+                        }
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let _ = (window_id, x, y);
+                }
+                WindowAction::SetOverlayAnchor {
+                    window_id,
+                    anchor,
+                    margins,
+                } => {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    if window_id.is_primary()
+                        && let Some(mon) = self.primary_monitor_logical_size()
+                        && let Some(ref surf) = self.active_surface
+                    {
+                        let x = if anchor.left {
+                            margins.left
+                        } else if anchor.right {
+                            (mon.width.round() as i32 - self.logical_size.width.round() as i32
+                                - margins.right)
+                                .max(0)
+                        } else {
+                            margins.left
+                        };
+                        let y = if anchor.top {
+                            margins.top
+                        } else if anchor.bottom {
+                            (mon.height.round() as i32 - self.logical_size.height.round() as i32
+                                - margins.bottom)
+                                .max(0)
+                        } else {
+                            margins.top
+                        };
+                        surf.window.set_outer_position(LogicalPosition::new(x, y));
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let _ = (window_id, anchor, margins);
+                }
+                WindowAction::SetInputRegion { window_id, rects } => {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        let hittest = !matches!(rects.as_deref(), Some([]));
+                        if window_id.is_primary() {
+                            if let Some(ref surf) = self.active_surface {
+                                let _ = surf.window.set_cursor_hittest(hittest);
+                            }
+                        } else if let Some(&winit_id) = self.logical_to_winit.get(&window_id)
+                            && let Some(aux) = self.auxiliary_windows.get(&winit_id)
+                        {
+                            let _ = aux.surface.window.set_cursor_hittest(hittest);
+                        }
+                    }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let _ = (window_id, rects);
+                }
+                WindowAction::SetOverlayKeyboardMode { .. } => {}
                 WindowAction::Exit => {
                     event_loop.exit();
                     return;
@@ -1333,6 +1481,7 @@ impl<A: VellumApp> Runner<A> {
     fn dispatch_primary_event(&mut self, ev: UiEvent, event_loop: &ActiveEventLoop) {
         self.input.push(ev.clone());
         self.touch_held = !self.input.active_touches.is_empty();
+        let monitor_size = self.primary_monitor_logical_size();
         let mut ctx = EventCtx::new(
             WindowId::PRIMARY,
             &mut self.input,
@@ -1340,7 +1489,8 @@ impl<A: VellumApp> Runner<A> {
             &mut self.theme,
             &self.wake,
             &mut self.actions,
-        );
+        )
+        .with_monitor_size(monitor_size);
         let dirty = self.app.on_event(ev, &mut ctx);
         let requested = ctx.redraw_requested();
         if dirty || requested {
@@ -1559,6 +1709,7 @@ impl<A: VellumApp> Runner<A> {
 
         let acquire_ms = t_acq.elapsed().as_secs_f32() * 1000.0;
         let insets = self.current_logical_insets();
+        let monitor_size = self.primary_monitor_logical_size();
         let (Some(gpu_ctx), Some(surf)) = (self.gpu_ctx.as_mut(), self.active_surface.as_mut())
         else {
             return;
@@ -1608,7 +1759,8 @@ impl<A: VellumApp> Runner<A> {
                 &mut self.anim,
                 &self.wake,
                 &mut self.actions,
-            );
+            )
+            .with_monitor_size(monitor_size);
             self.app.render(&mut ctx);
             if ctx.atlas.overflowed {
                 ctx.atlas.clear();
@@ -2481,6 +2633,39 @@ impl<A: VellumApp> Drop for Runner<A> {
 // Public Entrypoints
 // ---------------------------------------------------------------------------
 
+/// Runs a [`VellumApp`] as a floating desktop overlay.
+///
+/// On Linux Wayland compositors advertising `zwlr_layer_shell_v1` (KWin, Hyprland, Sway,
+/// wlroots, COSMIC, etc.), launches a native pure-Rust Wayland layer-shell surface with
+/// `wgpu` rendering, partial `wl_region` click-through input masks, zero keyboard focus
+/// stealing, and warm GPU reuse across hide/show. Falls back cleanly to an undecorated
+/// transparent desktop window when layer-shell is unavailable or on non-Wayland platforms.
+pub fn run_overlay<A: VellumApp + 'static>(
+    config: AppConfig,
+    overlay: OverlaySurfaceConfig,
+    app: A,
+) -> Result<(), AppError> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        match crate::wayland_overlay::run_wayland_overlay(config.clone(), overlay.clone(), app) {
+            Ok(()) => return Ok(()),
+            Err(crate::wayland_overlay::WaylandOverlayFallback::Unavailable { app, reason }) => {
+                eprintln!(
+                    "[vellum-app] Wayland layer-shell unavailable ({reason}); falling back to desktop window"
+                );
+                let fallback_cfg = config
+                    .with_decorations(false)
+                    .with_transparent(true);
+                return run_desktop(fallback_cfg, app);
+            }
+            Err(crate::wayland_overlay::WaylandOverlayFallback::Fatal(err)) => return Err(err),
+        }
+    }
+    let _ = overlay;
+    let fallback_cfg = config.with_decorations(false).with_transparent(true);
+    run_desktop(fallback_cfg, app)
+}
+
 /// Runs a [`VellumApp`] on desktop (Linux, Windows, macOS) or iOS using `winit` + `wgpu`.
 pub fn run_desktop<A: VellumApp + 'static>(config: AppConfig, app: A) -> Result<(), AppError> {
     let event_loop = EventLoop::<AppUserEvent>::with_user_event()
@@ -2560,6 +2745,7 @@ pub struct HeadlessRunner<A: VellumApp> {
     pub perf: PerfRing,
     pub surface_errors: SurfaceErrorTracker,
     pub viewport: Size,
+    pub monitor_size: Option<Size>,
     pub scale_factor: f32,
     pub insets: Edges,
     pub focused: bool,
@@ -2620,6 +2806,7 @@ impl<A: VellumApp> HeadlessRunner<A> {
             perf: PerfRing::new_now(),
             surface_errors: SurfaceErrorTracker::new(),
             viewport,
+            monitor_size: Some(Size::new(2560.0, 1440.0)),
             scale_factor: 1.0,
             insets: Edges::ZERO,
             focused: true,
@@ -2651,7 +2838,8 @@ impl<A: VellumApp> HeadlessRunner<A> {
             &mut self.theme,
             &self.wake_proxy,
             &mut self.actions,
-        );
+        )
+        .with_monitor_size(self.monitor_size);
         let dirty = self.app.on_event(event, &mut ctx);
         if dirty || ctx.redraw_requested() {
             self.dirty = true;
@@ -2674,9 +2862,21 @@ impl<A: VellumApp> HeadlessRunner<A> {
     /// Runs [`VellumApp::update_background`] without touching any GPU surface.
     pub fn tick_background(&mut self, dt: f32) -> bool {
         self.time_s += dt.max(0.0) as f64;
-        let mut bg = BackgroundCtx::new(&self.wake_proxy, self.time_s, dt);
-        self.app.update_background(&mut bg);
-        bg.exit_requested()
+        let (exit_req, redraw_req) = {
+            let mut bg = BackgroundCtx::with_actions(
+                &self.wake_proxy,
+                self.time_s,
+                dt,
+                &mut self.actions,
+                self.monitor_size,
+            );
+            self.app.update_background(&mut bg);
+            (bg.exit_requested(), bg.redraw_requested())
+        };
+        if redraw_req {
+            self.dirty = true;
+        }
+        exit_req
     }
 
     /// Steps one frame at `now` with delta `dt`, honoring `config.dirty_frame_skip`,
@@ -2741,7 +2941,8 @@ impl<A: VellumApp> HeadlessRunner<A> {
                 &mut self.anim,
                 &self.wake_proxy,
                 &mut self.actions,
-            );
+            )
+            .with_monitor_size(self.monitor_size);
             if window_id.is_primary() {
                 self.app.render(&mut ctx);
             } else {

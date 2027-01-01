@@ -84,6 +84,7 @@ pub use vellum_platform::{
 pub use vellum_app::{
     AppConfig, AppError, AppUserEvent, BackgroundCtx, EventCtx, FrameCtx, FrameOutput,
     FrameTelemetrySnapshot, GpuErrorEvent, GpuInitInfo, HeadlessFrameResult, HeadlessRunner,
-    InitCtx, ResumeTelemetryInfo, VellumApp, WakeProxy, WindowAction, WindowId, WindowSpec,
-    run_desktop,
+    InitCtx, OverlayAnchor, OverlayKeyboardMode, OverlayLayer, OverlayMargins,
+    OverlaySurfaceConfig, ResumeTelemetryInfo, VellumApp, WakeProxy, WindowAction,
+    WindowActionQueue, WindowId, WindowSpec, run_desktop, run_overlay,
 };

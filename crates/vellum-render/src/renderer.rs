@@ -45,11 +45,12 @@ struct HeadlessReadbackCache {
 #[inline]
 fn color_to_wgpu(c: Color) -> wgpu::Color {
     let l = c.to_linear();
+    let a = l[3];
     wgpu::Color {
-        r: l[0] as f64,
-        g: l[1] as f64,
-        b: l[2] as f64,
-        a: l[3] as f64,
+        r: (l[0] * a) as f64,
+        g: (l[1] * a) as f64,
+        b: (l[2] * a) as f64,
+        a: a as f64,
     }
 }
 

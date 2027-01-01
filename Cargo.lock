@@ -4693,15 +4693,19 @@ dependencies = [
 name = "vellum-app"
 version = "0.1.0"
 dependencies = [
+ "calloop",
  "pollster",
+ "raw-window-handle",
  "serde",
  "serde_json",
+ "smithay-client-toolkit",
  "vellum-anim",
  "vellum-core",
  "vellum-platform",
  "vellum-render",
  "vellum-text",
  "vellum-theme",
+ "wayland-client",
  "wgpu",
  "winit",
 ]
