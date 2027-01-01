@@ -71,11 +71,10 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceIn) -> VertexOut {
     let pad_t = select(0.0, max(0.0, sh_pad - oy), has_outer_shadow) + cloud_t + base_pad;
     let pad_b = select(0.0, max(0.0, sh_pad + oy), has_outer_shadow) + cloud_b + base_pad;
 
-    let corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    let c = vec2<f32>(
+        select(0.0, 1.0, vid == 1u || vid == 3u || vid == 4u),
+        select(0.0, 1.0, vid == 2u || vid == 4u || vid == 5u),
     );
-    let c = corners[vid];
     let min_p = inst.rect.xy - vec2<f32>(pad_l, pad_t);
     let max_p = inst.rect.xy + inst.rect.zw + vec2<f32>(pad_r, pad_b);
     let clip_min = inst.clip_rect.xy;
@@ -230,6 +229,37 @@ fn star4_sparkle(dp: vec2<f32>, radius: f32) -> f32 {
     return clamp(max(max(spike_h, spike_v) * 0.95, core) + halo, 0.0, 1.0);
 }
 
+// Composites one volumetric pearl-lit trailing orb onto `out_in` (premultiplied).
+fn composite_pearl_orb(
+    out_in: vec4<f32>,
+    p: vec2<f32>,
+    center: vec2<f32>,
+    r: f32,
+    s: f32,
+    color_bot_rgb: vec3<f32>,
+    accent: vec3<f32>,
+    border_alpha: f32,
+) -> vec4<f32> {
+    var out = out_in;
+    let dp = p - center;
+    let dist = length(dp) - r;
+    let halo_a = exp(-max(dist, 0.0) / (r * 0.82 + 1.4 * s)) * 0.28 * border_alpha;
+    if (halo_a > 0.002) {
+        out = over_pm(out, accent, halo_a);
+    }
+    let orb_cov = 1.0 - smoothstep(-0.75, 0.75, dist);
+    if (orb_cov > 0.001) {
+        let n = dp / max(r, 0.001);
+        let spec_pt = n - vec2<f32>(-0.30, -0.34);
+        let spec = exp(-dot(spec_pt, spec_pt) * 7.0);
+        let rim = smoothstep(0.42, 1.0, length(n));
+        var orb_rgb = mix(color_bot_rgb, accent, 0.62 + 0.24 * rim);
+        orb_rgb = mix(orb_rgb, vec3<f32>(1.0, 0.99, 0.96), spec * 0.92 + rim * 0.26);
+        out = over_pm(out, orb_rgb, orb_cov * 0.98);
+    }
+    return out;
+}
+
 // Starlit Silk Wave cloud bubble + 3 volumetric pearl-lit trailing orbs.
 fn render_starlit_silk_wave(
     in: VertexOut,
@@ -356,40 +386,20 @@ fn render_starlit_silk_wave(
         let bob2 = 0.80 * sin(t_anim * 0.90 + seed - 0.95) * s;
         let bob3 = 0.70 * sin(t_anim * 0.90 + seed - 1.90) * s;
 
-        let centers = array<vec2<f32>, 3>(
-            vec2<f32>(dir * (half_size.x - 1.5 * s), half_size.y + 8.5 * s + bob1),
-            vec2<f32>(dir * (half_size.x + 10.0 * s), half_size.y + 13.0 * s + bob2),
-            vec2<f32>(dir * (half_size.x + 18.0 * s), half_size.y + 15.5 * s + bob3),
-        );
-        let radii = array<f32, 3>(
-            (4.8 + 0.28 * sin(t_anim * 0.82 + seed)) * s,
-            (3.2 + 0.22 * sin(t_anim * 0.82 + seed - 0.95)) * s,
-            (2.0 + 0.16 * sin(t_anim * 0.82 + seed - 1.90)) * s,
-        );
+        let c0 = vec2<f32>(dir * (half_size.x - 1.5 * s), half_size.y + 8.5 * s + bob1);
+        let c1 = vec2<f32>(dir * (half_size.x + 10.0 * s), half_size.y + 13.0 * s + bob2);
+        let c2 = vec2<f32>(dir * (half_size.x + 18.0 * s), half_size.y + 15.5 * s + bob3);
+        let r0 = (4.8 + 0.28 * sin(t_anim * 0.82 + seed)) * s;
+        let r1 = (3.2 + 0.22 * sin(t_anim * 0.82 + seed - 0.95)) * s;
+        let r2 = (2.0 + 0.16 * sin(t_anim * 0.82 + seed - 1.90)) * s;
 
-        for (var i: i32 = 0; i < 3; i = i + 1) {
-            let dp = p - centers[i];
-            let r = radii[i];
-            let dist = length(dp) - r;
-            let halo_a = exp(-max(dist, 0.0) / (r * 0.82 + 1.4 * s)) * 0.28 * in.border_color.a;
-            if (halo_a > 0.002) {
-                out = over_pm(out, accent, halo_a);
-            }
-            let orb_cov = 1.0 - smoothstep(-0.75, 0.75, dist);
-            if (orb_cov > 0.001) {
-                let n = dp / max(r, 0.001);
-                let spec_pt = n - vec2<f32>(-0.30, -0.34);
-                let spec = exp(-dot(spec_pt, spec_pt) * 7.0);
-                let rim = smoothstep(0.42, 1.0, length(n));
-                var orb_rgb = mix(in.color_bot.rgb, accent, 0.62 + 0.24 * rim);
-                orb_rgb = mix(orb_rgb, vec3<f32>(1.0, 0.99, 0.96), spec * 0.92 + rim * 0.26);
-                out = over_pm(out, orb_rgb, orb_cov * 0.98);
-            }
-        }
+        out = composite_pearl_orb(out, p, c0, r0, s, in.color_bot.rgb, accent, in.border_color.a);
+        out = composite_pearl_orb(out, p, c1, r1, s, in.color_bot.rgb, accent, in.border_color.a);
+        out = composite_pearl_orb(out, p, c2, r2, s, in.color_bot.rgb, accent, in.border_color.a);
 
         // Two subtle crisp micro-star pinpoints near orbs 1 & 2
-        let ms1 = centers[0] + vec2<f32>(dir * 8.4 * s, -4.4 * s);
-        let ms2 = centers[1] + vec2<f32>(dir * 6.8 * s, 4.6 * s);
+        let ms1 = c0 + vec2<f32>(dir * 8.4 * s, -4.4 * s);
+        let ms2 = c1 + vec2<f32>(dir * 6.8 * s, 4.6 * s);
         let mt1 = 0.48 + 0.52 * sin(t_anim * 1.4 + seed + 1.2);
         let mt2 = 0.48 + 0.52 * sin(t_anim * 1.6 + seed + 3.1);
         let ms_a = (star4_sparkle(p - ms1, 2.9 * s) * mt1 + star4_sparkle(p - ms2, 2.3 * s) * mt2) * 0.88 * in.border_color.a;

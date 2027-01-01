@@ -41,11 +41,10 @@ struct VertexOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, inst: InstanceIn) -> VertexOut {
-    let corners = array<vec2<f32>, 6>(
-        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    let c = vec2<f32>(
+        select(0.0, 1.0, vid == 1u || vid == 3u || vid == 4u),
+        select(0.0, 1.0, vid == 2u || vid == 4u || vid == 5u),
     );
-    let c = corners[vid];
     let min_p = inst.rect.xy;
     let max_p = inst.rect.xy + inst.rect.zw;
     let clip_min = inst.clip_rect.xy;

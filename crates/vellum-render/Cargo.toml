@@ -17,3 +17,6 @@ wgpu = { version = "25", default-features = false, features = ["metal", "wgsl"] 
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "25", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
+
+[dev-dependencies]
+naga = { version = "25", features = ["wgsl-in", "glsl-out"] }
