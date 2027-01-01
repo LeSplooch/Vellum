@@ -10,6 +10,7 @@
 
 pub mod badge;
 pub mod charts;
+pub mod color_picker;
 pub mod control_state;
 pub mod controls;
 pub mod data_table;
@@ -36,9 +37,14 @@ pub use data_table::{
     compute_table_column_rects, draw_kpi_strip, draw_table_header, draw_table_row,
     hit_test_table_header,
 };
+pub use color_picker::{
+    ColorPickerConfig, ColorPickerDrag, ColorPickerLayout, ColorPickerState, draw_color_picker,
+    handle_color_picker_event, layout_color_picker,
+};
 pub use hud::{
     ChamferMask, HudButtonConfig, HudMeterConfig, HudPanelConfig, HudReactorConfig, RadarBlip,
-    draw_hud_badge, draw_hud_brackets, draw_hud_button, draw_hud_meter, draw_hud_panel,
+    draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge, draw_hud_brackets, draw_hud_button,
+    draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter, draw_hud_panel,
     draw_hud_reactor, draw_hud_scrollbar, draw_hud_top_rail, draw_hud_virtual_list,
     measure_hud_badge,
 };

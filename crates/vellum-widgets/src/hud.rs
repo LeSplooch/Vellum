@@ -20,6 +20,7 @@ use vellum_render::{CoreIcon, DrawList, IconId, IconRegistry, TextureAtlas};
 use vellum_text::{TextEngine, TextStyle};
 use vellum_theme::Theme;
 
+use crate::charts::SeverityTone;
 use crate::scroll::{ScrollAreaLayout, ScrollAreaState};
 use crate::surface::contrasting_ink;
 use crate::virtual_list::{VirtualListState, VisibleRow, draw_virtual_list_with_scrollbar};
@@ -779,7 +780,7 @@ pub fn draw_hud_scrollbar(
     }
 }
 
-/// Configuration for [`draw_hud_button`].
+/// Configuration for [`draw_hud_button`] and [`draw_hud_button_anim`].
 #[derive(Debug, Clone, Copy)]
 pub struct HudButtonConfig {
     pub chamfer: f32,
@@ -822,9 +823,58 @@ pub fn draw_hud_button(
     label: &str,
     config: &HudButtonConfig,
 ) {
+    draw_hud_button_anim(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        rect,
+        label,
+        config,
+        if config.hovered { 1.0 } else { 0.0 },
+        0.0,
+        false,
+    );
+}
+
+/// Draws a chamfered Space-HUD interactive button with continuous spring `hover_t` (`0..=1`),
+/// `press_t` (`0..=1`) tactile recoil, and `disabled` state dimming.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_button_anim(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    rect: Rect,
+    label: &str,
+    config: &HudButtonConfig,
+    hover_t: f32,
+    press_t: f32,
+    disabled: bool,
+) {
     if rect.w < 8.0 || rect.h < 8.0 {
         return;
     }
+
+    let ht = if disabled { 0.0 } else { hover_t.clamp(0.0, 1.0) };
+    let pt = if disabled { 0.0 } else { press_t.clamp(0.0, 1.0) };
+    let alpha_mul = if disabled { 0.45 } else { 1.0 };
+
+    // Subtle tactile press inset while preserving hit-target bounds outside
+    let r = if pt > 0.01 {
+        let inset_x = pt * 0.8;
+        let inset_y = pt * 0.9;
+        Rect::new(
+            rect.x + inset_x,
+            rect.y + inset_y,
+            (rect.w - inset_x * 2.0).max(4.0),
+            (rect.h - inset_y * 2.0).max(4.0),
+        )
+    } else {
+        rect
+    };
 
     let accent = config.accent_override.unwrap_or(if config.active {
         theme.palette.warning
@@ -832,53 +882,64 @@ pub fn draw_hud_button(
         theme.palette.primary
     });
     let base_surface = theme.palette.card;
+    let rest_fill = base_surface.with_alpha(if theme.scheme.is_dark() { 0.86 } else { 0.94 });
+    let hover_mix = if theme.scheme.is_dark() { 0.16 } else { 0.11 };
+    let active_mix = if theme.scheme.is_dark() { 0.25 } else { 0.19 };
     let fill = if config.active {
-        base_surface.lerp(accent, if theme.scheme.is_dark() { 0.24 } else { 0.18 })
-    } else if config.hovered {
-        base_surface.lerp(accent, if theme.scheme.is_dark() { 0.14 } else { 0.10 })
+        base_surface
+            .lerp(accent, active_mix + ht * 0.06)
+            .mul_alpha(alpha_mul)
     } else {
-        base_surface.with_alpha(if theme.scheme.is_dark() { 0.86 } else { 0.94 })
+        rest_fill
+            .lerp(base_surface.lerp(accent, hover_mix), ht)
+            .mul_alpha(alpha_mul)
     };
-    let border = if config.active {
-        accent
-    } else if config.hovered {
-        theme.palette.primary_soft.lerp(accent, 0.5)
+
+    let rest_border = theme.palette.primary.with_alpha(if theme.scheme.is_high_contrast() {
+        0.88
+    } else if theme.scheme.is_dark() {
+        0.38
     } else {
-        theme.palette.primary.with_alpha(if theme.scheme.is_high_contrast() {
-            0.88
-        } else if theme.scheme.is_dark() {
-            0.38
-        } else {
-            0.55
-        })
+        0.55
+    });
+    let hover_border = theme.palette.primary_soft.lerp(accent, 0.55);
+    let border = if config.active {
+        accent.mul_alpha(alpha_mul)
+    } else {
+        rest_border.lerp(hover_border, ht).mul_alpha(alpha_mul)
     };
 
     dl.chamfer_rect(
-        rect,
+        r,
         config.chamfer,
         fill,
-        if config.active { 1.3 } else { 1.0 },
+        if config.active {
+            1.35
+        } else {
+            1.0 + ht * 0.3
+        },
         border,
         config.corner_mask,
     );
 
-    if config.bottom_indicator && config.active {
-        let ind_w = (rect.w - config.chamfer * 2.0).max(8.0);
+    if config.bottom_indicator && config.active && !disabled {
+        let ind_w = (r.w - config.chamfer * 2.0).max(8.0);
         dl.rect(
-            Rect::new(rect.x + (rect.w - ind_w) * 0.5, rect.bottom() - 2.5, ind_w, 2.5),
+            Rect::new(r.x + (r.w - ind_w) * 0.5, r.bottom() - 2.5, ind_w, 2.5),
             accent,
         );
     }
 
-    let fg = if config.active || config.hovered {
+    let fg = if config.active || ht > 0.35 {
         hud_readable_accent(theme, accent, fill)
     } else {
         contrasting_ink(theme, fill)
-    };
+    }
+    .mul_alpha(alpha_mul);
 
     let st = TextStyle::sans_bold(theme.sp(config.font_size), fg)
         .with_letter_spacing(config.letter_spacing);
-    let icon_sz = (rect.h * 0.44).clamp(12.0, 15.0);
+    let icon_sz = (r.h * 0.44).clamp(12.0, 15.0);
     let (tw, th) = if label.is_empty() {
         (0.0, st.effective_line_height())
     } else {
@@ -891,44 +952,357 @@ pub fn draw_hud_button(
     };
     let total_w = tw + if config.icon.is_some() { icon_sz + gap } else { 0.0 };
 
-    dl.push_clip(rect);
-    let start_x = rect.x + ((rect.w - total_w) * 0.5).max(6.0);
+    dl.push_clip(r);
+    let start_x = r.x + ((r.w - total_w) * 0.5).max(6.0);
     if let Some(ic) = config.icon {
         dl.icon(
             atlas,
             icons,
             IconId::Core(ic),
-            Rect::new(start_x, rect.y + (rect.h - icon_sz) * 0.5, icon_sz, icon_sz),
+            Rect::new(start_x, r.y + (r.h - icon_sz) * 0.5, icon_sz, icon_sz),
             fg,
         );
         if !label.is_empty() {
-            let max_lw = (rect.right() - (start_x + icon_sz + gap) - 5.0).max(16.0);
+            let max_lw = (r.right() - (start_x + icon_sz + gap) - 5.0).max(16.0);
             let disp = text.truncate_to_width(label, st, max_lw, "…");
             text.draw(
                 dl,
                 atlas,
                 &disp,
                 start_x + icon_sz + gap,
-                rect.y + (rect.h - th) * 0.5,
+                r.y + (r.h - th) * 0.5,
                 None,
                 st,
             );
         }
     } else if !label.is_empty() {
-        let max_lw = (rect.w - 10.0).max(16.0);
+        let max_lw = (r.w - 10.0).max(16.0);
         let disp = text.truncate_to_width(label, st, max_lw, "…");
         let (dw, _) = text.measure(&disp, st, None);
         text.draw(
             dl,
             atlas,
             &disp,
-            rect.x + ((rect.w - dw) * 0.5).max(5.0),
-            rect.y + (rect.h - th) * 0.5,
+            r.x + ((r.w - dw) * 0.5).max(5.0),
+            r.y + (r.h - th) * 0.5,
             None,
             st,
         );
     }
     dl.pop_clip();
+}
+
+/// Draws a chamfered 3×3 anchor / alignment selector matrix (9 interactive cells ordered
+/// row-major: top-left = `0` .. bottom-right = `8`). Returns the 9 cell [`Rect`]s for hit-testing.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_anchor_grid(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    selected_col: usize,
+    selected_row: usize,
+    hovered_cell: Option<usize>,
+    disabled: bool,
+) -> [Rect; 9] {
+    let mut cells = [Rect::ZERO; 9];
+    if rect.w < 48.0 || rect.h < 48.0 {
+        return cells;
+    }
+
+    let alpha_mul = if disabled { 0.45 } else { 1.0 };
+    let accent = theme.palette.primary.mul_alpha(alpha_mul);
+    let gold = theme.palette.warning.mul_alpha(alpha_mul);
+
+    dl.chamfer_rect(
+        rect,
+        6.0,
+        theme.palette.well.with_alpha(0.92),
+        1.0,
+        accent.with_alpha(0.42),
+        ChamferMask::DIAGONAL,
+    );
+
+    let pad = 6.0;
+    let gap = 4.0;
+    let cw = ((rect.w - pad * 2.0 - gap * 2.0) / 3.0).max(10.0);
+    let ch = ((rect.h - pad * 2.0 - gap * 2.0) / 3.0).max(10.0);
+
+    // Subtle tactical alignment crosshairs connecting the 9 anchor centers
+    let c0x = rect.x + pad + cw * 0.5;
+    let c2x = rect.x + pad + (cw + gap) * 2.0 + cw * 0.5;
+    let c0y = rect.y + pad + ch * 0.5;
+    let c2y = rect.y + pad + (ch + gap) * 2.0 + ch * 0.5;
+    let mid_x = rect.x + rect.w * 0.5;
+    let mid_y = rect.y + rect.h * 0.5;
+    let guide_col = accent.with_alpha(0.22);
+    dl.line_segment(c0x, mid_y, c2x, mid_y, 1.0, guide_col);
+    dl.line_segment(mid_x, c0y, mid_x, c2y, 1.0, guide_col);
+
+    for row in 0..3 {
+        for col in 0..3 {
+            let idx = row * 3 + col;
+            let cr = Rect::new(
+                rect.x + pad + col as f32 * (cw + gap),
+                rect.y + pad + row as f32 * (ch + gap),
+                cw,
+                ch,
+            );
+            cells[idx] = cr;
+
+            let selected = col == selected_col.min(2) && row == selected_row.min(2);
+            let hovered = !disabled && hovered_cell == Some(idx);
+
+            let cell_fill = if selected {
+                theme.palette.card.lerp(gold, 0.24)
+            } else if hovered {
+                theme.palette.card.lerp(accent, 0.18)
+            } else {
+                theme.palette.card.with_alpha(0.65)
+            };
+            let cell_border = if selected {
+                gold
+            } else if hovered {
+                theme.palette.primary_soft.mul_alpha(alpha_mul)
+            } else {
+                accent.with_alpha(0.26)
+            };
+
+            dl.chamfer_rect(cr, 3.0, cell_fill, 1.0, cell_border, ChamferMask::DIAGONAL);
+
+            let dot_sz = if selected { 7.0 } else if hovered { 5.5 } else { 4.5 };
+            let dot_col = if selected {
+                gold
+            } else if hovered {
+                theme.palette.ink_strong.mul_alpha(alpha_mul)
+            } else {
+                theme.palette.ink_muted.mul_alpha(alpha_mul)
+            };
+            dl.rect(
+                Rect::new(
+                    cr.x + (cr.w - dot_sz) * 0.5,
+                    cr.y + (cr.h - dot_sz) * 0.5,
+                    dot_sz,
+                    dot_sz,
+                ),
+                dot_col,
+            );
+        }
+    }
+
+    cells
+}
+
+/// Draws a chamfered Space-HUD severity callout (info, success, warning, danger) with left accent
+/// bar, vector icon, bold title, and wrapped body copy. Returns the rendered height.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_callout(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    title: &str,
+    body: &str,
+    tone: SeverityTone,
+) -> f32 {
+    if w < 60.0 {
+        return 0.0;
+    }
+    let (accent, ic) = match tone {
+        SeverityTone::Neutral => (theme.palette.primary, CoreIcon::Info),
+        SeverityTone::Info => (theme.palette.info, CoreIcon::Info),
+        SeverityTone::Ok => (theme.palette.success, CoreIcon::Check),
+        SeverityTone::Warning => (theme.palette.warning, CoreIcon::Warning),
+        SeverityTone::Critical => (theme.palette.danger, CoreIcon::Error),
+    };
+    let bg = theme.palette.card.lerp(accent, if theme.scheme.is_dark() { 0.14 } else { 0.10 });
+    let pad_x = 14.0;
+    let pad_y = 11.0;
+    let text_x = x + pad_x + 22.0;
+    let text_w = (w - pad_x * 2.0 - 22.0).max(40.0);
+
+    let title_col = hud_readable_accent(theme, accent, bg);
+    let title_st = TextStyle::sans_bold(theme.sp(12.5), title_col);
+    let body_st = TextStyle::sans(theme.sp(12.0), contrasting_ink(theme, bg));
+
+    let (_, th) = if title.is_empty() {
+        (0.0, 0.0)
+    } else {
+        text.measure_wrapped(title, title_st, text_w)
+    };
+    let (_, bh) = if body.is_empty() {
+        (0.0, 0.0)
+    } else {
+        text.measure_wrapped(body, body_st, text_w)
+    };
+    let gap = if !title.is_empty() && !body.is_empty() { 4.0 } else { 0.0 };
+    let total_h = (pad_y * 2.0 + th + gap + bh).max(40.0);
+    let rect = Rect::new(x, y, w, total_h);
+
+    dl.chamfer_rect(rect, 8.0, bg, 1.0, accent.with_alpha(0.62), ChamferMask::DIAGONAL);
+    dl.rect(Rect::new(rect.x, rect.y + 8.0, 3.0, (total_h - 16.0).max(4.0)), accent);
+
+    dl.icon(
+        atlas,
+        icons,
+        IconId::Core(ic),
+        Rect::new(x + pad_x, y + pad_y + 1.0, 15.0, 15.0),
+        title_col,
+    );
+
+    let mut cy = y + pad_y;
+    if !title.is_empty() {
+        text.draw_wrapped(dl, atlas, title, text_x, cy, text_w, title_st);
+        cy += th + gap;
+    }
+    if !body.is_empty() {
+        text.draw_wrapped(dl, atlas, body, text_x, cy, text_w, body_st);
+    }
+
+    total_h
+}
+
+/// Draws a spring-animated chamfered HUD accordion (expandable disclosure item).
+///
+/// Pass `open_t` in `0.0..=1.0` (e.g. from a [`vellum_anim::SpringF32`]). Returns
+/// `(header_rect, total_height)` so callers can register clicks on `header_rect` and lay out
+/// stacked accordions smoothly as they expand and collapse.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_accordion(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    title: &str,
+    body: &str,
+    open_t: f32,
+    hovered: bool,
+) -> (Rect, f32) {
+    if w < 60.0 {
+        return (Rect::ZERO, 0.0);
+    }
+    let t = open_t.clamp(0.0, 1.0);
+    let pad_x = 14.0;
+    let title_st = TextStyle::sans_semibold(theme.sp(12.5), theme.palette.ink_strong);
+    let body_st = TextStyle::sans(theme.sp(12.0), theme.palette.ink);
+    let title_w = (w - pad_x * 2.0 - 24.0).max(40.0);
+    let body_w = (w - pad_x * 2.0).max(40.0);
+
+    let (_, th) = text.measure_wrapped(title, title_st, title_w);
+    let hdr_h = (th + 20.0).max(42.0);
+    let (_, full_bh) = text.measure_wrapped(body, body_st, body_w);
+    let full_body_area = full_bh + 22.0;
+    let vis_body_h = full_body_area * t;
+    let total_h = hdr_h + vis_body_h;
+
+    let accent = if t > 0.25 {
+        theme.palette.warning
+    } else {
+        theme.palette.primary
+    };
+    let bg = if hovered {
+        theme.palette.card.lerp(accent, 0.10)
+    } else {
+        theme.palette.card.with_alpha(if theme.scheme.is_dark() { 0.88 } else { 0.96 })
+    };
+    let border = if t > 0.25 || hovered {
+        accent.with_alpha(0.68)
+    } else {
+        theme.palette.primary.with_alpha(0.32)
+    };
+
+    let outer = Rect::new(x, y, w, total_h);
+    dl.chamfer_rect(outer, 7.0, bg, 1.0, border, ChamferMask::DIAGONAL);
+
+    let header_rect = Rect::new(x, y, w, hdr_h);
+    text.draw_wrapped(
+        dl,
+        atlas,
+        title,
+        x + pad_x,
+        y + (hdr_h - th) * 0.5,
+        title_w,
+        title_st,
+    );
+
+    let chev = if t >= 0.5 {
+        CoreIcon::ChevronUp
+    } else {
+        CoreIcon::ChevronDown
+    };
+    dl.icon(
+        atlas,
+        icons,
+        IconId::Core(chev),
+        Rect::new(x + w - pad_x - 14.0, y + (hdr_h - 14.0) * 0.5, 14.0, 14.0),
+        hud_readable_accent(theme, accent, bg),
+    );
+
+    if vis_body_h > 1.0 {
+        dl.rect(
+            Rect::new(x + pad_x, y + hdr_h, (w - pad_x * 2.0).max(4.0), 1.0),
+            accent.with_alpha(0.28 * t),
+        );
+        let body_clip = Rect::new(x, y + hdr_h + 1.0, w, (vis_body_h - 1.0).max(0.0));
+        dl.push_clip(body_clip);
+        let animated_st = TextStyle {
+            color: body_st.color.mul_alpha(t),
+            ..body_st
+        };
+        text.draw_wrapped(
+            dl,
+            atlas,
+            body,
+            x + pad_x,
+            y + hdr_h + 10.0 - (1.0 - t) * 6.0,
+            body_w,
+            animated_st,
+        );
+        dl.pop_clip();
+    }
+
+    (header_rect, total_h)
+}
+
+/// Draws a compact chamfered keyboard shortcut keycap (`Ctrl+Z`, `Shift+Arrows`, etc.).
+pub fn draw_hud_kbd(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    theme: &Theme,
+    anchor: Point,
+    key_label: &str,
+) -> Rect {
+    let st = TextStyle::mono_semibold(theme.sp(10.5), theme.palette.ink_strong);
+    let (tw, th) = text.measure(key_label, st, None);
+    let pad_x = 8.0;
+    let pad_y = 4.0;
+    let rect = Rect::new(anchor.x, anchor.y, (tw + pad_x * 2.0).max(24.0), (th + pad_y * 2.0).max(22.0));
+    dl.chamfer_rect(
+        rect,
+        4.0,
+        theme.palette.well,
+        1.0,
+        theme.palette.primary.with_alpha(0.50),
+        ChamferMask::DIAGONAL,
+    );
+    text.draw(
+        dl,
+        atlas,
+        key_label,
+        rect.x + (rect.w - tw) * 0.5,
+        rect.y + (rect.h - th) * 0.5,
+        None,
+        st,
+    );
+    rect
 }
 
 /// Clips strictly to `viewport`, invokes `draw_row` ONLY for visible + overscan rows,

@@ -1547,6 +1547,109 @@ impl DrawList {
         }
     }
 
+    /// Draws an analytical dashed vector line from `(x0, y0)` to `(x1, y1)` using FX mode 10
+    /// capsule segments. Caps segment count to stay bounded on huge coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dashed_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        width: f32,
+        dash_len: f32,
+        gap_len: f32,
+        color: Color,
+    ) {
+        if color.a <= 0.001
+            || width <= 0.0
+            || !x0.is_finite()
+            || !y0.is_finite()
+            || !x1.is_finite()
+            || !y1.is_finite()
+        {
+            return;
+        }
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dist = dx.hypot(dy);
+        if dist < 0.5 {
+            return;
+        }
+        let dash = dash_len.max(1.5);
+        let gap = gap_len.max(1.0);
+        let step = dash + gap;
+        // Bound segment emission to at most 180 dashes per call to keep display list fast.
+        let eff_step = if dist / step > 180.0 {
+            dist / 180.0
+        } else {
+            step
+        };
+        let eff_dash = dash.min(eff_step * 0.75);
+        let ux = dx / dist;
+        let uy = dy / dist;
+        let mut cursor = 0.0f32;
+        while cursor < dist {
+            let seg_end = (cursor + eff_dash).min(dist);
+            self.line_segment(
+                x0 + ux * cursor,
+                y0 + uy * cursor,
+                x0 + ux * seg_end,
+                y0 + uy * seg_end,
+                width,
+                color,
+            );
+            cursor += eff_step;
+        }
+    }
+
+    /// Draws a crisp 4-edge axis-aligned rectangle outline of thickness `width`.
+    pub fn stroke_rect(&mut self, r: Rect, width: f32, color: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 || width <= 0.0 || color.a <= 0.001 {
+            return;
+        }
+        let w = width.min(r.w * 0.5).min(r.h * 0.5);
+        self.rect(Rect::new(r.x, r.y, r.w, w), color);
+        self.rect(Rect::new(r.x, r.bottom() - w, r.w, w), color);
+        let side_h = (r.h - w * 2.0).max(0.0);
+        if side_h > 0.0 {
+            self.rect(Rect::new(r.x, r.y + w, w, side_h), color);
+            self.rect(Rect::new(r.right() - w, r.y + w, w, side_h), color);
+        }
+    }
+
+    /// Draws a clipped alternating checkerboard pattern inside `rect` (ideal for alpha /
+    /// transparency previews in color pickers and image editors).
+    pub fn checkerboard(&mut self, rect: Rect, cell_size: f32, color_a: Color, color_b: Color) {
+        if rect.w <= 0.5 || rect.h <= 0.5 {
+            return;
+        }
+        let cell = cell_size.clamp(4.0, 64.0);
+        let cols = ((rect.w / cell).ceil() as usize).min(48);
+        let rows = ((rect.h / cell).ceil() as usize).min(48);
+        let cw = rect.w / cols as f32;
+        let ch = rect.h / rows as f32;
+
+        self.push_clip(rect);
+        self.rect(rect, color_a);
+        for row in 0..rows {
+            for col in 0..cols {
+                if (row + col) % 2 == 1 {
+                    self.rect(
+                        Rect::new(
+                            rect.x + col as f32 * cw,
+                            rect.y + row as f32 * ch,
+                            cw + 0.25,
+                            ch + 0.25,
+                        ),
+                        color_b,
+                    );
+                }
+            }
+        }
+        self.pop_clip();
+    }
+
     /// FX mode 11: Anti-aliased sloped area trapezoid from `(x0, y0) -> (x1, y1)` down to `base_y`
     /// with vertical top-to-bottom gradient `color_top -> color_bottom`.
     #[allow(clippy::too_many_arguments)]

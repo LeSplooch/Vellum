@@ -368,6 +368,63 @@ impl Color {
         )
     }
 
+    /// Converts sRGB channels to `(hue_deg, saturation, value)` in HSV space where
+    /// `hue_deg` is in `[0.0, 360.0)` and `saturation`, `value` are in `[0.0, 1.0]`.
+    pub fn to_hsv(self) -> (f32, f32, f32) {
+        let r = self.r.clamp(0.0, 1.0);
+        let g = self.g.clamp(0.0, 1.0);
+        let b = self.b.clamp(0.0, 1.0);
+
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let d = max - min;
+        let v = max;
+        let s = if max <= 1e-6 { 0.0 } else { d / max };
+
+        let h = if d <= 1e-6 {
+            0.0
+        } else if (max - r).abs() <= 1e-6 {
+            60.0 * (((g - b) / d).rem_euclid(6.0))
+        } else if (max - g).abs() <= 1e-6 {
+            60.0 * (((b - r) / d) + 2.0)
+        } else {
+            60.0 * (((r - g) / d) + 4.0)
+        };
+
+        (h.rem_euclid(360.0), s.clamp(0.0, 1.0), v.clamp(0.0, 1.0))
+    }
+
+    /// Constructs a color from HSV `(hue_deg, saturation, value)` and `alpha`.
+    pub fn from_hsv(h_deg: f32, s: f32, v: f32, a: f32) -> Self {
+        let h = h_deg.rem_euclid(360.0);
+        let s = s.clamp(0.0, 1.0);
+        let v = v.clamp(0.0, 1.0);
+        let a = a.clamp(0.0, 1.0);
+
+        if s <= 1e-6 {
+            return Self::rgba(v, v, v, a);
+        }
+
+        let c = v * s;
+        let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+        let m = v - c;
+        let (r1, g1, b1) = if h < 60.0 {
+            (c, x, 0.0)
+        } else if h < 120.0 {
+            (x, c, 0.0)
+        } else if h < 180.0 {
+            (0.0, c, x)
+        } else if h < 240.0 {
+            (0.0, x, c)
+        } else if h < 300.0 {
+            (x, 0.0, c)
+        } else {
+            (c, 0.0, x)
+        };
+
+        Self::rgba(r1 + m, g1 + m, b1 + m, a)
+    }
+
     /// Increases HSL lightness by `amount` (clamped to `[0.0, 1.0]`).
     pub fn lighten(self, amount: f32) -> Self {
         let (h, s, l) = self.to_hsl();
@@ -475,6 +532,24 @@ mod tests {
         assert!((gold.r - hsl_back.r).abs() < 1e-4);
         assert!((gold.g - hsl_back.g).abs() < 1e-4);
         assert!((gold.b - hsl_back.b).abs() < 1e-4);
+
+        for sample in [
+            gold,
+            Color::from_hex(0xE0303C),
+            Color::from_hex(0x14C8E0),
+            Color::from_hex(0x9B4DFF),
+            Color::from_hex(0x2FD08C),
+            Color::BLACK,
+            Color::WHITE,
+            Color::from_hex(0x7F7F7F),
+        ] {
+            let (hv, sv, vv) = sample.to_hsv();
+            let hsv_back = Color::from_hsv(hv, sv, vv, 0.75);
+            assert!((sample.r - hsv_back.r).abs() < 1e-4);
+            assert!((sample.g - hsv_back.g).abs() < 1e-4);
+            assert!((sample.b - hsv_back.b).abs() < 1e-4);
+            assert!((hsv_back.a - 0.75).abs() < 1e-5);
+        }
 
         let lighter = Color::from_hex(0x221C38).lighten(0.15);
         let darker = Color::from_hex(0xFFD07D).darken(0.15);

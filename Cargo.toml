@@ -37,7 +37,7 @@ vellum-core = { path = "crates/vellum-core" }
 vellum-theme = { path = "crates/vellum-theme" }
 vellum-anim = { path = "crates/vellum-anim" }
 vellum-layout = { path = "crates/vellum-layout" }
-vellum-platform = { path = "crates/vellum-platform" }
+vellum-platform = { path = "crates/vellum-platform", default-features = false }
 vellum-render = { path = "crates/vellum-render" }
 vellum-text = { path = "crates/vellum-text" }
 vellum-widgets = { path = "crates/vellum-widgets" }

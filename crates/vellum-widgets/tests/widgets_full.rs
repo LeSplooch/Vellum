@@ -9,20 +9,22 @@ use vellum_text::{FontConfig, FontFaceBytes, FontSlot, TextEngine};
 use vellum_theme::{Elevation, Theme};
 use vellum_widgets::{
     BADGE_MIN_HEIGHT, BADGE_MIN_WIDTH, ButtonState, ButtonStyle, CONTEXT_MENU_VIEWPORT_MARGIN,
-    CONTEXT_MENU_WIDTH, ComposerAction, ComposerPillConfig, ContextMenuItem, DialogAction,
-    DialogConfig, DropdownOption, DropdownState, HudButtonConfig, HudMeterConfig, HudPanelConfig,
-    HudReactorConfig, InlineHighlightSpan, PopoverPlacement, ProgressRingConfig, RadarBlip,
-    RadialGaugeConfig, ScrollAreaConfig, TabBarState, TabItem, TextInputDrawOptions,
-    TextInputState, TextInputStyle, Toast, ToastKind, VirtualListState, draw_badge,
-    draw_badge_in_rect, draw_button, draw_button_anim, draw_checkbox, draw_composer_pill,
+    CONTEXT_MENU_WIDTH, ColorPickerConfig, ColorPickerDrag, ColorPickerState, ComposerAction,
+    ComposerPillConfig, ContextMenuItem, DialogAction, DialogConfig, DropdownOption, DropdownState,
+    HudButtonConfig, HudMeterConfig, HudPanelConfig, HudReactorConfig, InlineHighlightSpan,
+    PopoverPlacement, ProgressRingConfig, RadarBlip, RadialGaugeConfig, ScrollAreaConfig,
+    SeverityTone, TabBarState, TabItem, TextInputDrawOptions, TextInputState, TextInputStyle,
+    Toast, ToastKind, VirtualListState, draw_badge, draw_badge_in_rect, draw_button,
+    draw_button_anim, draw_checkbox, draw_color_picker, draw_composer_pill,
     draw_composer_pill_with_actions, draw_context_menu, draw_dialog, draw_dropdown_menu,
-    draw_dropdown_trigger, draw_hud_button, draw_hud_meter, draw_hud_panel, draw_hud_reactor,
+    draw_dropdown_trigger, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_button,
+    draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter, draw_hud_panel, draw_hud_reactor,
     draw_hud_top_rail, draw_hud_virtual_list, draw_panel, draw_popover, draw_progress_bar_labeled,
     draw_progress_ring, draw_progress_ring_with_config, draw_radial_gauge,
     draw_radial_gauge_with_config, draw_radio, draw_segmented, draw_segmented_animated, draw_tabs,
-    draw_text_input, draw_text_input_multiline, draw_toast, draw_tooltip, handle_dropdown_event,
-    handle_tabs_event, layout_dialog, layout_tabs, measure_badge, measure_composer_height,
-    measure_text_input_height,
+    draw_text_input, draw_text_input_multiline, draw_toast, draw_tooltip,
+    handle_color_picker_event, handle_dropdown_event, handle_tabs_event, layout_dialog,
+    layout_tabs, measure_badge, measure_composer_height, measure_text_input_height,
 };
 
 fn load_system_test_font() -> Vec<u8> {
@@ -1142,4 +1144,174 @@ fn hud_widgets_and_hud_virtual_list_render_across_dark_and_light_themes() {
             .expect("headless GPU HUD render failed");
         assert_eq!(rgba.len(), 640 * 480 * 4);
     }
+}
+
+#[test]
+fn color_picker_and_extended_hud_widgets_interact_and_render_cleanly() {
+    let mut renderer = Renderer::new_headless(1024).expect("headless renderer");
+    let mut atlas = TextureAtlas::new(1024, 1024);
+    let mut text = test_text_engine();
+    let icons = IconRegistry::new();
+    let theme = Theme::jarvis_overdrive();
+
+    let mut cp = ColorPickerState::new("test_cp", vellum_core::Color::from_hex(0x14C8E0));
+    let mut dl = DrawList::new(640.0, 520.0, 1.0);
+
+    let cp_lay = draw_color_picker(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &theme,
+        16.0,
+        16.0,
+        280.0,
+        &mut cp,
+        &ColorPickerConfig::hud(),
+    );
+    assert!(cp_lay.alpha_rect.is_some());
+    assert!(cp_lay.preview_rect.is_some());
+
+    let sv_target = cp_lay.sv_rect.center();
+    assert!(handle_color_picker_event(
+        &mut cp,
+        &cp_lay,
+        &UiEvent::PointerDown {
+            x: sv_target.x + 40.0,
+            y: sv_target.y - 20.0,
+            button: MouseButton::Left,
+        },
+    ));
+    assert_eq!(cp.active_drag, Some(ColorPickerDrag::SvField));
+    let _ = handle_color_picker_event(
+        &mut cp,
+        &cp_lay,
+        &UiEvent::PointerUp {
+            x: sv_target.x + 40.0,
+            y: sv_target.y - 20.0,
+            button: MouseButton::Left,
+        },
+    );
+    assert!(!cp.is_dragging());
+
+    let hue_x = cp_lay.hue_rect.x + cp_lay.hue_rect.w * 0.25;
+    let hue_y = cp_lay.hue_rect.center().y;
+    assert!(handle_color_picker_event(
+        &mut cp,
+        &cp_lay,
+        &UiEvent::PointerDown {
+            x: hue_x,
+            y: hue_y,
+            button: MouseButton::Left,
+        },
+    ));
+    assert!((cp.hue - 90.0).abs() < 4.0);
+    cp.cancel_drag();
+
+    if let Some(alpha_r) = cp_lay.alpha_rect {
+        assert!(handle_color_picker_event(
+            &mut cp,
+            &cp_lay,
+            &UiEvent::PointerDown {
+                x: alpha_r.x + alpha_r.w * 0.5,
+                y: alpha_r.center().y,
+                button: MouseButton::Left,
+            },
+        ));
+        assert!((cp.alpha - 0.5).abs() < 0.05);
+        cp.cancel_drag();
+    }
+
+    dl.clear();
+    let _ = draw_color_picker(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &theme,
+        16.0,
+        16.0,
+        280.0,
+        &mut cp,
+        &ColorPickerConfig::hud(),
+    );
+    let cells = draw_hud_anchor_grid(
+        &mut dl,
+        &theme,
+        Rect::new(320.0, 16.0, 132.0, 132.0),
+        2,
+        1,
+        Some(4),
+        false,
+    );
+    assert!(cells.iter().all(|r| r.w > 20.0 && r.h > 20.0));
+
+    let callout_h = draw_hud_callout(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        320.0,
+        164.0,
+        300.0,
+        "PROFILE SYNC",
+        "Backup original configuration before replacing.",
+        SeverityTone::Warning,
+    );
+    assert!(callout_h >= 40.0);
+
+    let (acc_hdr, acc_h_open) = draw_hud_accordion(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        320.0,
+        164.0 + callout_h + 12.0,
+        300.0,
+        "Diagnostics FAQ",
+        "Verify the active profile directory and file permissions.",
+        1.0,
+        true,
+    );
+    assert!(acc_hdr.h >= 40.0 && acc_h_open > acc_hdr.h);
+
+    let kbd_r = draw_hud_kbd(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &theme,
+        Point::new(16.0, 320.0),
+        "Ctrl+Z",
+    );
+    assert!(kbd_r.w > 30.0);
+
+    draw_hud_button_anim(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        Rect::new(16.0, 360.0, 180.0, 38.0),
+        "DEPLOY",
+        &HudButtonConfig {
+            icon: Some(CoreIcon::Sparkles),
+            ..Default::default()
+        },
+        0.65,
+        0.25,
+        false,
+    );
+    dl.dashed_line(16.0, 420.0, 620.0, 420.0, 1.5, 8.0, 6.0, theme.palette.warning);
+    dl.checkerboard(
+        Rect::new(16.0, 434.0, 120.0, 32.0),
+        8.0,
+        theme.palette.well,
+        theme.palette.elevated,
+    );
+    dl.stroke_rect(Rect::new(16.0, 434.0, 120.0, 32.0), 1.0, theme.palette.primary);
+
+    let rgba = renderer
+        .render_headless_rgba(640, 520, 1.0, theme.palette.canvas, &dl, &mut atlas, 1.0)
+        .expect("headless render of color picker & extended HUD widgets");
+    assert_eq!(rgba.len(), 640 * 520 * 4);
 }

@@ -557,6 +557,31 @@ impl TextureAtlas {
         self.upsert_external_owned(key.into(), width, height, rgba, true, false)
     }
 
+    /// Decodes an encoded image (PNG, JPEG, WebP, GIF) and inserts or replaces it as a
+    /// standalone external GPU texture, automatically downscaling proportionally if either
+    /// dimension exceeds `max_dim`.
+    pub fn upsert_external_encoded_image(
+        &mut self,
+        key: impl Into<String>,
+        bytes: &[u8],
+        max_dim: u32,
+    ) -> Option<(u64, u32, u32)> {
+        let max_dim = max_dim.max(1);
+        let img = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?;
+        let resized = if img.width() > max_dim || img.height() > max_dim {
+            img.thumbnail(max_dim, max_dim)
+        } else {
+            img
+        };
+        let rgba = resized.to_rgba8();
+        let (w, h) = (rgba.width(), rgba.height());
+        self.upsert_external_rgba(key, w, h, rgba.into_raw())
+    }
+
     /// Inserts or replaces a crisp nearest-neighbor pixel-art RGBA image (zero mipmap blur).
     pub fn upsert_external_pixel_art(
         &mut self,
@@ -1042,5 +1067,29 @@ mod tests {
         assert!(!atlas.remove_external("anim:shared"));
         assert_eq!(atlas.external_bytes(), 0);
         assert!(atlas.external_generation() > gen_before_remove);
+    }
+
+    #[test]
+    fn upsert_external_encoded_image_decodes_and_scales_png() {
+        let mut atlas = TextureAtlas::new(128, 128);
+        let mut png_bytes = Vec::new();
+        let img = image::RgbaImage::from_fn(24, 12, |x, y| {
+            image::Rgba([(x * 10) as u8, (y * 20) as u8, 180, 255])
+        });
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .expect("encode png");
+
+        let (id, w, h) = atlas
+            .upsert_external_encoded_image("bg:test", &png_bytes, 16)
+            .expect("decode and upsert external png");
+        assert!(id >= 1);
+        assert!(w <= 16 && h <= 16 && w > 0 && h > 0);
+        assert!(atlas.get_external_uv("bg:test").is_some());
+        assert!(
+            atlas
+                .upsert_external_encoded_image("bg:bad", b"not an image", 16)
+                .is_none()
+        );
     }
 }

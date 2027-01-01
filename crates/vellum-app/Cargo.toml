@@ -11,7 +11,7 @@ pollster = { workspace = true }
 serde = { workspace = true }
 vellum-anim = { workspace = true }
 vellum-core = { workspace = true }
-vellum-platform = { workspace = true }
+vellum-platform = { workspace = true, features = ["clipboard", "dialogs", "notifications", "tray"] }
 vellum-render = { workspace = true }
 vellum-text = { workspace = true }
 vellum-theme = { workspace = true }
