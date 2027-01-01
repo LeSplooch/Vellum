@@ -2182,13 +2182,9 @@ fn is_provably_outside_clip(
         return true;
     }
     // Single-line unwrapped text lies completely above clip.
-    if max_width.is_none()
+    max_width.is_none()
         && !has_newlines
         && y + style.effective_line_height() + pad <= clip.y
-    {
-        return true;
-    }
-    false
 }
 
 /// Computes exact logical `(max_w, total_h, bounding_rect)` from a shaped scratch buffer without

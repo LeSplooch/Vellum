@@ -78,6 +78,9 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace --locked
 
+      - name: Run headless GPU tests for desktop examples
+        run: cargo test -p vellum --examples --locked
+
       - name: Run web showcase headless GPU tests
         working-directory: web
         run: cargo test --locked

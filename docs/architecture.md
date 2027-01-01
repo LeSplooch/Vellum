@@ -96,7 +96,7 @@ Vertex expansion computes tight asymmetric shadow padding (`blur * 2.15 + max(sp
 - **Alpha-mask mode (`params.y > 0.5`)**: Applies an optical gamma lift `pow(sample.a, 0.80)` so light glyphs and vector SDF icons retain crisp weight on dark surfaces without fringing.
 - **Full RGBA mode (`params.y <= 0.5`)**: Samples avatars, photos, color emojis, and sprites with analytical SDF rounded-corner clipping and optional soft edge feathering (`params.w`).
 
-### `fx.wgsl` — 10-Mode Procedural GPU Effects
+### `fx.wgsl` — 16-Mode Procedural GPU Effects
 
 | Mode | Effect | Primary Usage |
 | :---: | --- | --- |
@@ -110,6 +110,12 @@ Vertex expansion computes tight asymmetric shadow padding (`blur * 2.15 + max(sp
 | `7` | Raymarched 3D sculpted die | Interactive 3D accents |
 | `8` | Theatrical spotlight & impact starburst flare | Celebratory transitions |
 | `9` | 360° circular progress ring (12 o'clock clockwise) + optional handle dot | Progress rings, timers, and circular dials |
+| `10` | Sub-pixel anti-aliased analytical vector line segment (gradient-capable) | Live charts, sparklines, waveforms, and HUD hatches |
+| `11` | Anti-aliased sloped area trapezoid with vertical gradient | Analytical GPU area charts & sparkline fills |
+| `12` | Analytical 45° chamfered HUD rectangle SDF with per-corner bitmask | Beveled cockpit frames, meters, badges, and HUD scrollbars |
+| `13` | Single-quad procedural tactical HUD grid + radial core glow + scanline | Full-screen HUD backdrops in one GPU draw |
+| `14` | Analytical partial circular arc ring with wrap-free radial endcaps | Counter-rotating orbital reactor rings & radial scales |
+| `15` | Live rotating radar sweep cone with concentric rings and leading beam | Orbital radar widgets & spatial scanners |
 
 ---
 
@@ -165,11 +171,12 @@ Applications register custom `wgpu::RenderPipeline` passes on `Renderer::custom_
 
 - **5-tier spatial elevation (`Elevation`)**: `Z0Canvas` → `Z0Well` (inset sunken well) → `Z1Pane` (side/navigation panes) → `Z2Card` (content cards/tiles) → `Z3Elevated` (modals/menus/popovers).
 - **Velvet Dark 1:1 token parity**: Preserves exact matte dark-violet surfaces (`#0C0A14` canvas, `#120E1F` well, `#171326` pane, `#221C38` card, `#292140` elevated), warm candlelight gold (`#FFD07D` / `#E89F45`), soft lavender (`#D9B6FF`), sage mint (`#9FF0D1`), blush rose (`#FFA7BD`), and velvety top-edge sheen alphas.
-- **Four curated presets**:
+- **Eight curated built-in presets**:
   - `Theme::velvet_dark()` — Dark spatial depth with warm ambient glow pools.
   - `Theme::daylight_paper()` — Crisp warm parchment light mode (WCAG AA+) with crisp 1px hairlines.
   - `Theme::obsidian_studio()` — Neutral pro-tool/DAW dark charcoal (`Density::Compact`, tight radii).
   - `Theme::high_contrast()` — Pure-black WCAG AAA (`>= 7.0:1`) accessible theme with high-visibility borders.
+  - `Theme::jarvis_overdrive()`, `Theme::jarvis_calm()`, `Theme::jarvis_ai_active()`, `Theme::jarvis_elevated()` — Four adaptive Space-JARVIS MK-IV / Tiberius HUD moods accented with signature `#FFB22E` gold.
 - **Live interpolation & JSON serde**: `Theme::lerp(&other, t)` smoothly interpolates all colors, shadows, borders, radii, spacing, typography, spring parameters, and `custom_colors` map entries for animated theme switching.
 
 ---

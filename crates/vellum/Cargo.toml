@@ -51,3 +51,28 @@ required-features = ["app"]
 name = "dashboard"
 path = "../../examples/dashboard.rs"
 required-features = ["app"]
+
+[[example]]
+name = "tactical_hud"
+path = "../../examples/tactical_hud.rs"
+required-features = ["app"]
+
+[[example]]
+name = "raymarch_3d"
+path = "../../examples/raymarch_3d.rs"
+required-features = ["app"]
+
+[[example]]
+name = "fluid_aurora"
+path = "../../examples/fluid_aurora.rs"
+required-features = ["app"]
+
+[[example]]
+name = "financial_terminal"
+path = "../../examples/financial_terminal.rs"
+required-features = ["app"]
+
+[[example]]
+name = "shader_fx_lab"
+path = "../../examples/shader_fx_lab.rs"
+required-features = ["app"]

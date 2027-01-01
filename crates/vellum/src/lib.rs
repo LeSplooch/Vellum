@@ -5,7 +5,7 @@
 //! - [`theme`] (`vellum-theme`): token-based, JSON-serializable, smoothly interpolatable design system
 //! - [`anim`] (`vellum-anim`): spring physics, bounded spring banks, momentum scroll, gestures, scheduler
 //! - [`layout`] (`vellum-layout`): reusable `taffy` flex/grid tree + adaptive desktop/tablet/mobile shell
-//! - [`render`] (`vellum-render`): dense SoA `DrawList`, per-corner SDF/Tex/10-mode FX shaders, custom WGSL passes, spatial batcher, texture atlas, 61 vector icons
+//! - [`render`] (`vellum-render`): dense SoA `DrawList`, per-corner SDF/Tex/16-mode FX shaders, custom WGSL passes, spatial batcher, texture atlas, 61 vector icons
 //! - [`text`] (`vellum-text`): pluggable `cosmic-text` + `swash` shaping, inline sprites, hit-testing
 //! - [`widgets`] (`vellum-widgets`): theme-driven GPU controls, 100k+ `VirtualList`, text inputs, overlays
 //! - [`platform`] (`vellum-platform`, feature `platform`): OS clipboard, dialogs, notifications, tray, mobile bridges
