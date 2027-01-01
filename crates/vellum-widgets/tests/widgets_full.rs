@@ -18,7 +18,8 @@ use vellum_widgets::{
     draw_button_anim, draw_checkbox, draw_color_picker, draw_composer_pill,
     draw_composer_pill_with_actions, draw_context_menu, draw_dialog, draw_dropdown_menu,
     draw_dropdown_trigger, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_button,
-    draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter, draw_hud_panel, draw_hud_reactor,
+    draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter, draw_hud_panel,
+    draw_hud_panel_begin, draw_hud_panel_end, draw_hud_reactor,
     draw_hud_top_rail, draw_hud_virtual_list, draw_panel, draw_popover, draw_progress_bar_labeled,
     draw_progress_ring, draw_progress_ring_with_config, draw_radial_gauge,
     draw_radial_gauge_with_config, draw_radio, draw_segmented, draw_segmented_animated, draw_tabs,
@@ -1314,4 +1315,31 @@ fn color_picker_and_extended_hud_widgets_interact_and_render_cleanly() {
         .render_headless_rgba(640, 520, 1.0, theme.palette.canvas, &dl, &mut atlas, 1.0)
         .expect("headless render of color picker & extended HUD widgets");
     assert_eq!(rgba.len(), 640 * 520 * 4);
+
+    // Variable-height HUD panel begin/end patches chamfer_rect height accurately
+    dl.clear();
+    let (span, origin, content_w) = draw_hud_panel_begin(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &theme,
+        16.0,
+        24.0,
+        320.0,
+        &HudPanelConfig {
+            title: "TELEMETRY // LIVE",
+            left_anchor_bar: true,
+            ..Default::default()
+        },
+    );
+    assert!(origin.x > 16.0 && origin.y > 48.0);
+    assert!((content_w - 292.0).abs() < 0.5);
+    let final_rect = draw_hud_panel_end(&mut dl, span, 148.0);
+    assert_eq!(final_rect, Rect::new(16.0, 24.0, 320.0, 148.0));
+    assert!(
+        dl.fx_cmds
+            .iter()
+            .any(|inst| (inst.params[0] - 12.0).abs() < 0.1 && (inst.rect[3] - 148.0).abs() < 0.5),
+        "draw_hud_panel_end must patch chamfer_rect height to final_h"
+    );
 }

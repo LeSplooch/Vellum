@@ -226,21 +226,26 @@ pub fn draw_hud_panel(
 
     let hdr_h = 32.0;
     let title_x = rect.x + pad_x;
-    let title_col = hud_readable_accent(theme, theme.palette.primary_soft, theme.palette.card);
+    let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
+    let title_col = hud_readable_accent(theme, title_cand, theme.palette.card);
     let title_style = TextStyle::sans_bold(theme.sp(11.5), title_col).with_letter_spacing(1.4);
-    let (_, th) = text.measure(config.title, title_style, None);
+    let has_hatches = config.show_header_hatches && rect.w >= 160.0;
+    let hatches_reserve = if has_hatches { 48.0 } else { 0.0 };
+    let avail_title_w = (rect.w - pad_x * 2.0 - hatches_reserve).max(40.0);
+    let disp_title = text.truncate_to_width(config.title, title_style, avail_title_w, "…");
+    let (_, th) = text.measure(&disp_title, title_style, None);
     text.draw(
         dl,
         atlas,
-        config.title,
+        &disp_title,
         title_x,
         rect.y + (hdr_h - th) * 0.5 + 1.0,
-        Some((rect.w - pad_x * 2.0 - 52.0).max(40.0)),
+        None,
         title_style,
     );
 
     // Signature `////` diagonal hatch marks on header right
-    if config.show_header_hatches && rect.w >= 160.0 {
+    if has_hatches {
         let mut hx = rect.right() - pad_x - 38.0;
         let hy_top = rect.y + 11.0;
         let hy_bot = rect.y + 21.0;
@@ -267,6 +272,202 @@ pub fn draw_hud_panel(
         (rect.w - pad_x * 2.0).max(1.0),
         (rect.h - hdr_h - 18.0).max(1.0),
     )
+}
+
+/// Handle returned by [`draw_hud_panel_begin`] and consumed by [`draw_hud_panel_end`] to finalize
+/// the chamfered panel height and side anchor stripes once variable-height content is laid out.
+#[derive(Debug, Clone, Copy)]
+pub struct HudPanelSpan {
+    fx_idx: Option<usize>,
+    x: f32,
+    y: f32,
+    w: f32,
+    chamfer: f32,
+    corner_mask: u8,
+    left_anchor_bar: bool,
+    right_anchor_bar: bool,
+    accent: Color,
+}
+
+/// Begins a variable-height chamfered Space-HUD container panel at `(x, y)` with width `w`.
+///
+/// Emits the chamfered background quad, top highlight cap bar, optional tracked uppercase title,
+/// diagonal `////` header hatches, and hairline divider in a single pass, returning
+/// `(span, content_origin, content_width)`. After drawing the panel's variable-height content,
+/// call [`draw_hud_panel_end`] with the final panel height to patch the chamfered quad height and
+/// paint optional side anchor stripes.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_panel_begin(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    config: &HudPanelConfig<'_>,
+) -> (HudPanelSpan, Point, f32) {
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let highlight = config.highlight_override.unwrap_or(theme.palette.warning);
+    let pad_x = 14.0;
+    let content_w = (w - pad_x * 2.0).max(1.0);
+
+    if w < 24.0 {
+        return (
+            HudPanelSpan {
+                fx_idx: None,
+                x,
+                y,
+                w,
+                chamfer: config.chamfer,
+                corner_mask: config.corner_mask,
+                left_anchor_bar: false,
+                right_anchor_bar: false,
+                accent,
+            },
+            Point::new(x + pad_x, y + 10.0),
+            content_w,
+        );
+    }
+
+    let fill = theme
+        .palette
+        .card
+        .with_alpha(if theme.scheme.is_dark() { 0.88 } else { 0.94 });
+    let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
+        0.95
+    } else if theme.scheme.is_dark() {
+        0.56
+    } else {
+        0.72
+    });
+
+    let prev_len = dl.fx_cmds.len();
+    // Generous placeholder height keeps scrolled tall cards inside the clip frustum until end().
+    dl.chamfer_rect(
+        Rect::new(x, y, w, 8192.0),
+        config.chamfer,
+        fill,
+        config.border_width,
+        border,
+        config.corner_mask,
+    );
+    let fx_idx = (dl.fx_cmds.len() > prev_len).then_some(prev_len);
+
+    if config.top_cap_bar {
+        let start_x = if (config.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            x + config.chamfer + 6.0
+        } else {
+            x + 10.0
+        };
+        let cap_w = (w * 0.14).clamp(28.0, 64.0);
+        dl.rect(Rect::new(start_x, y - 1.0, cap_w, 2.5), highlight);
+    }
+
+    let content_y = if config.title.is_empty() {
+        y + 10.0
+    } else {
+        let hdr_h = 30.0;
+        let title_x = x + pad_x;
+        let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
+        let title_col = hud_readable_accent(theme, title_cand, theme.palette.card);
+        let title_style = TextStyle::sans_bold(theme.sp(11.0), title_col).with_letter_spacing(1.3);
+        let (_, th) = text.measure(config.title, title_style, None);
+        let max_title_w = if config.show_header_hatches && w >= 160.0 {
+            (w - pad_x * 2.0 - 48.0).max(40.0)
+        } else {
+            (w - pad_x * 2.0).max(40.0)
+        };
+        let disp = text.truncate_to_width(config.title, title_style, max_title_w, "…");
+        text.draw(
+            dl,
+            atlas,
+            &disp,
+            title_x,
+            y + (hdr_h - th) * 0.5 + 1.0,
+            None,
+            title_style,
+        );
+
+        if config.show_header_hatches && w >= 160.0 {
+            let mut hx = x + w - pad_x - 38.0;
+            let hy_top = y + 10.0;
+            let hy_bot = y + 20.0;
+            for i in 0..4 {
+                let col = if i == 3 {
+                    highlight
+                } else {
+                    theme.palette.ink.with_alpha(0.68)
+                };
+                dl.line_segment(hx + 4.0, hy_top, hx, hy_bot, 2.0, col);
+                hx += 8.0;
+            }
+        }
+
+        dl.rect(
+            Rect::new(x + pad_x, y + hdr_h, content_w, 1.0),
+            accent.with_alpha(0.32),
+        );
+        y + hdr_h + 8.0
+    };
+
+    let span = HudPanelSpan {
+        fx_idx,
+        x,
+        y,
+        w,
+        chamfer: config.chamfer,
+        corner_mask: config.corner_mask,
+        left_anchor_bar: config.left_anchor_bar,
+        right_anchor_bar: config.right_anchor_bar,
+        accent,
+    };
+    (span, Point::new(x + pad_x, content_y), content_w)
+}
+
+/// Finalizes a variable-height chamfered HUD panel opened with [`draw_hud_panel_begin`],
+/// updating its chamfered shell height to `final_h` and drawing optional side anchor stripes.
+pub fn draw_hud_panel_end(dl: &mut DrawList, span: HudPanelSpan, final_h: f32) -> Rect {
+    let h = final_h.max(24.0);
+    if let Some(idx) = span.fx_idx
+        && let Some(inst) = dl.fx_cmds.get_mut(idx)
+    {
+        inst.rect[3] = h * dl.scale_factor;
+    }
+
+    if span.left_anchor_bar && span.w >= 24.0 {
+        let top_off = if (span.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            span.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bot_off = if (span.corner_mask & ChamferMask::BOTTOM_LEFT) != 0 {
+            span.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bar_h = (h - top_off - bot_off).max(4.0);
+        dl.rect(Rect::new(span.x, span.y + top_off, 2.5, bar_h), span.accent);
+    }
+    if span.right_anchor_bar && span.w >= 24.0 {
+        let top_off = if (span.corner_mask & ChamferMask::TOP_RIGHT) != 0 {
+            span.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bot_off = if (span.corner_mask & ChamferMask::BOTTOM_RIGHT) != 0 {
+            span.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bar_h = (h - top_off - bot_off).max(4.0);
+        dl.rect(
+            Rect::new(span.x + span.w - 2.5, span.y + top_off, 2.5, bar_h),
+            span.accent,
+        );
+    }
+
+    Rect::new(span.x, span.y, span.w, h)
 }
 
 /// Measures a chamfered [`draw_hud_badge`].

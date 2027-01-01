@@ -42,11 +42,11 @@ pub use color_picker::{
     handle_color_picker_event, layout_color_picker,
 };
 pub use hud::{
-    ChamferMask, HudButtonConfig, HudMeterConfig, HudPanelConfig, HudReactorConfig, RadarBlip,
-    draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge, draw_hud_brackets, draw_hud_button,
-    draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter, draw_hud_panel,
-    draw_hud_reactor, draw_hud_scrollbar, draw_hud_top_rail, draw_hud_virtual_list,
-    measure_hud_badge,
+    ChamferMask, HudButtonConfig, HudMeterConfig, HudPanelConfig, HudPanelSpan, HudReactorConfig,
+    RadarBlip, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge, draw_hud_brackets,
+    draw_hud_button, draw_hud_button_anim, draw_hud_callout, draw_hud_kbd, draw_hud_meter,
+    draw_hud_panel, draw_hud_panel_begin, draw_hud_panel_end, draw_hud_reactor,
+    draw_hud_scrollbar, draw_hud_top_rail, draw_hud_virtual_list, measure_hud_badge,
 };
 pub use control_state::{
     CheckboxState, SliderConfig, SliderState, ToggleState, draw_checkbox_box, draw_progress_bar,

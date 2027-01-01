@@ -1,4 +1,8 @@
-//! Four built-in curated theme presets:
+//! Eight built-in curated theme presets:
+//! - `Theme::jarvis_overdrive()` (`Theme::default()`): Space-JARVIS MK-IV Overdrive Crimson tactical HUD.
+//! - `Theme::jarvis_calm()`: Space-JARVIS MK-IV Calm Jarvis Ice tactical HUD.
+//! - `Theme::jarvis_ai_active()`: Space-JARVIS MK-IV Cyber Violet tactical HUD.
+//! - `Theme::jarvis_elevated()`: Space-JARVIS MK-IV Solar Amber tactical HUD.
 //! - `Theme::velvet_dark()`: Exact 1:1 token match for Velvet Spatial Depth.
 //! - `Theme::daylight_paper()`: Crisp warm light parchment theme (WCAG AA+).
 //! - `Theme::obsidian_studio()`: Neutral pro-tool/DAW dark charcoal theme with crisp hairlines.
@@ -1181,5 +1185,16 @@ mod tests {
         let mid = moods[0].lerp(&moods[1], 0.5);
         assert_ne!(mid.palette.primary, moods[0].palette.primary);
         assert_ne!(mid.palette.primary, moods[1].palette.primary);
+    }
+
+    #[test]
+    fn default_theme_is_jarvis_overdrive() {
+        assert_eq!(Theme::default(), Theme::jarvis_overdrive());
+        assert_eq!(Theme::for_scheme(ColorScheme::Dark), Theme::jarvis_overdrive());
+        assert_eq!(Theme::for_scheme(ColorScheme::Light), Theme::daylight_paper());
+        assert_eq!(
+            Theme::for_scheme(ColorScheme::HighContrast),
+            Theme::high_contrast()
+        );
     }
 }

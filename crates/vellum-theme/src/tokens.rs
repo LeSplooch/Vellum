@@ -525,7 +525,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::velvet_dark()
+        Self::jarvis_overdrive()
     }
 }
 
@@ -533,7 +533,7 @@ impl Theme {
     /// Returns the built-in preset matching an OS `ColorScheme`.
     pub fn for_scheme(scheme: ColorScheme) -> Self {
         match scheme {
-            ColorScheme::Dark => Self::velvet_dark(),
+            ColorScheme::Dark => Self::jarvis_overdrive(),
             ColorScheme::Light => Self::daylight_paper(),
             ColorScheme::HighContrast => Self::high_contrast(),
         }
