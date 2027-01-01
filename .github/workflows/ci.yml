@@ -55,6 +55,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Serialize per-binary GPU tests so Mesa Lavapipe's LLVM JIT never races on concurrent VkDevice teardown.
+      RUST_TEST_THREADS: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
