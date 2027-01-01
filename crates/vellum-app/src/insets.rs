@@ -390,10 +390,7 @@ impl RedrawSchedule {
         {
             return true;
         }
-        if touch_held && due_now >= self.last_draw_at + Self::TOUCH_HELD_INTERVAL {
-            return true;
-        }
-        false
+        touch_held && due_now >= self.last_draw_at + Self::TOUCH_HELD_INTERVAL
     }
 
     /// Computes post-frame `ControlFlow` for iOS `about_to_wait`, clamping `WaitUntil`

@@ -10,7 +10,6 @@ description = "Theme-driven pure-Rust GPU widgets for Vellum"
 serde = { workspace = true }
 vellum-anim = { workspace = true }
 vellum-core = { workspace = true }
-vellum-layout = { workspace = true }
 vellum-render = { workspace = true }
 vellum-text = { workspace = true }
 vellum-theme = { workspace = true }

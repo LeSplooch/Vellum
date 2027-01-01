@@ -3929,7 +3929,6 @@ dependencies = [
  "serde",
  "vellum-anim",
  "vellum-core",
- "vellum-layout",
  "vellum-render",
  "vellum-text",
  "vellum-theme",
