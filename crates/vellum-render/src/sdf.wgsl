@@ -432,6 +432,19 @@ fn soft_shadow(dist: f32, blur: f32) -> f32 {
     return 0.42 * g * window;
 }
 
+// Deterministic Mali-safe Interleaved Gradient Noise (triangular [-1, 1], zero arrays).
+fn ign_dither(pos: vec2<f32>) -> f32 {
+    let n1 = fract(52.9829189 * fract(dot(pos, vec2<f32>(0.06711056, 0.00583715))));
+    let n2 = fract(52.9829189 * fract(dot(pos + vec2<f32>(1.0, 1.0), vec2<f32>(0.06711056, 0.00583715))));
+    return n1 - n2;
+}
+
+fn dither_linear(rgb: vec3<f32>, pos: vec2<f32>) -> vec3<f32> {
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let step_lin = max(0.0003, sqrt(max(luma, 0.0)) * 0.0038);
+    return max(rgb + vec3<f32>(ign_dither(pos) * step_lin), vec3<f32>(0.0));
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let p = in.local_and_half.xy;
@@ -444,7 +457,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             let f = max(1.0 - length(q), 0.0);
             let a = f * f * f * in.color_top.a * in.sheen_params.x;
             if (a < 0.001) { return vec4<f32>(0.0); }
-            return vec4<f32>(in.color_top.rgb * a, a);
+            return vec4<f32>(dither_linear(in.color_top.rgb * a, in.pos.xy), a);
         } else {
             // Discrete candlelit dust-mote ember sprite (twinkle in sheen_params.x)
             let r2 = dot(q, q);
@@ -483,7 +496,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     // Gradient fill across vertical height
     let gy = clamp((p.y + half_size.y) / max(half_size.y * 2.0, 1.0), 0.0, 1.0);
+    let is_gradient = length(in.color_top.rgb - in.color_bot.rgb) > 0.002;
     var body = mix(in.color_top, in.color_bot, gy);
+    if (is_gradient) {
+        body = vec4<f32>(dither_linear(body.rgb, in.pos.xy), body.a);
+    }
 
     // Tapered top-edge ambient sheen (Velvet Z-plane overhead specular kiss)
     let sheen_alpha = in.sheen_params.x;
@@ -551,6 +568,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     if (out_a < 0.001) {
         return vec4<f32>(0.0);
+    }
+    let has_shadow_dither = in.shadow_color.a > 0.001 && in.shadow_params.z > 0.5 && out_a > 0.002 && out_a < 0.995;
+    if (has_shadow_dither) {
+        out_rgb = dither_linear(out_rgb, in.pos.xy);
     }
     return vec4<f32>(out_rgb, out_a);
 }

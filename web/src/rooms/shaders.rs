@@ -41,13 +41,13 @@ pub fn render(
         y,
         max_w,
         "03",
-        "ANALYTICAL GPU SHADERS (5 SDF + 16 FX)",
-        "Single-pass instanced SDF geometry (5 modes + batched micro-FX) and all 16 analytical GPU FX modes (0..=15) packed strictly within WebGL2 & GLES3's 31-component inter-stage register budget.",
+        "ANALYTICAL GPU SHADERS (5 SDF + 18 FX)",
+        "Single-pass instanced SDF geometry (5 modes + batched micro-FX) and all 18 analytical GPU FX modes (0..=17) packed strictly within WebGL2 & GLES3's 31-component inter-stage register budget.",
         mobile,
     );
 
-    // Mode Selector Strip: SDF (5) + FX (16)
-    let cols = if mobile { 2 } else if narrow { 4 } else { 8 };
+    // Mode Selector Strip: SDF (5) + FX (18)
+    let cols = if mobile { 2 } else if narrow { 4 } else { 9 };
     let chip_gap = 6.0;
     let chip_h = 28.0;
     let sdf_cols = if mobile { 2 } else if narrow { 3 } else { 5 };
@@ -122,7 +122,7 @@ pub fn render(
     text.draw(
         dl,
         atlas,
-        "FX.WGSL — 16 PROCEDURAL GPU FX MODES (00..15)",
+        "FX.WGSL — 18 PROCEDURAL GPU FX MODES (00..17)",
         sx,
         sy,
         None,
@@ -662,6 +662,50 @@ pub fn render(
             );
             draw_stage_hint(dl, text, atlas, theme, stage_well, "FX MODE 15 · LIVE RADAR SWEEP CONE");
         }
+        ShaderMode::FxVolumetricBackdrop => {
+            // Mode 16: Volumetric atmospheric depth backdrop (dual drifting lobes + vignette + IGN dither)
+            dl.volumetric_backdrop(
+                stage_well.inset(2.0),
+                theme.palette.primary.with_alpha(0.28),
+                theme.palette.secondary.with_alpha(0.22),
+                if app.is_hud_animated() { 1.4 } else { 0.0 },
+                app.fx_backdrop_intensity,
+                app.fx_backdrop_vignette,
+            );
+            let txt = format!(
+                "INTENSITY {:.0}% · VIGNETTE {:.0}%",
+                app.fx_backdrop_intensity * 100.0,
+                app.fx_backdrop_vignette * 100.0
+            );
+            let st = mono_style(12.0, 600, theme.palette.ink_strong);
+            let (tw, _) = text.measure(&txt, st, None);
+            text.draw(dl, atlas, &txt, center.x - tw * 0.5, center.y - 8.0, None, st);
+            draw_stage_hint(dl, text, atlas, theme, stage_well, "FX MODE 16 · VOLUMETRIC ATMOSPHERIC DEPTH");
+        }
+        ShaderMode::FxSurfaceSpotlight => {
+            // Mode 17: Interactive pointer-reactive twin spotlight cards (rounded + chamfered)
+            let cw = ((stage_well.w - 48.0) * 0.5).clamp(130.0, 220.0);
+            let ch = 166.0;
+            let left_r = Rect::new(center.x - cw - 10.0, center.y - ch * 0.5, cw, ch);
+            let right_r = Rect::new(center.x + 10.0, center.y - ch * 0.5, cw, ch);
+            draw_interactive_surface(dl, theme, left_r, 14.0, app.pointer, Elevation::Z2Card);
+            dl.chamfer_rect(
+                right_r,
+                14.0,
+                theme.palette.card.with_alpha(0.94),
+                1.0,
+                theme.palette.primary.with_alpha(0.32),
+                ChamferMask::DIAGONAL,
+            );
+            draw_hud_spotlight(dl, theme, right_r, 14.0, app.pointer);
+
+            let ls = mono_style(11.0, 600, theme.palette.ink_strong);
+            let (lw1, _) = text.measure("ROUNDED", ls, None);
+            let (lw2, _) = text.measure("CHAMFERED", ls, None);
+            text.draw(dl, atlas, "ROUNDED", left_r.center().x - lw1 * 0.5, left_r.center().y - 7.0, None, ls);
+            text.draw(dl, atlas, "CHAMFERED", right_r.center().x - lw2 * 0.5, right_r.center().y - 7.0, None, ls);
+            draw_stage_hint(dl, text, atlas, theme, stage_well, "FX MODE 17 · MOVE POINTER ACROSS CARDS");
+        }
     }
     dl.pop_clip();
 
@@ -946,6 +990,19 @@ pub fn render(
             draw_chip(app, dl, text, atlas, icons, theme, Rect::new(cx, cy, half, 32.0), "- FEWER RINGS", None, false, HitId::RadarRingStep(-1), false);
             draw_chip(app, dl, text, atlas, icons, theme, Rect::new(cx + half + 8.0, cy, half, 32.0), "+ MORE RINGS", None, false, HitId::RadarRingStep(1), false);
         }
+        ShaderMode::FxVolumetricBackdrop => {
+            let i_r = draw_labeled_slider(
+                dl, text, atlas, theme, Rect::new(cx, cy, cw, 44.0),
+                "Lobe Intensity (p2)", &format!("{:.0}%", app.fx_backdrop_intensity * 100.0), app.fx_backdrop_intensity, 0.0, 1.4, is_dragging(SliderDrag::FxBackdropIntensity),
+            );
+            cy += 52.0;
+            let v_r = draw_labeled_slider(
+                dl, text, atlas, theme, Rect::new(cx, cy, cw, 44.0),
+                "Optical Vignette (p3)", &format!("{:.0}%", app.fx_backdrop_vignette * 100.0), app.fx_backdrop_vignette, 0.0, 0.85, is_dragging(SliderDrag::FxBackdropVignette),
+            );
+            register_slider_hit(app, SliderDrag::FxBackdropIntensity, i_r);
+            register_slider_hit(app, SliderDrag::FxBackdropVignette, v_r);
+        }
         _ => {
             let note = "Runs directly inside Vellum's single-pass instanced GPU pipeline with shared @group(0) Uniforms (viewport, time, scale) and premultiplied linear RGBA blending.";
             text.draw_wrapped(dl, atlas, note, cx, cy, cw, TextStyle::sans(12.5, theme.palette.ink));
@@ -1122,6 +1179,8 @@ fn register_slider_hit(app: &mut ShowcaseWebApp, drag: SliderDrag, rect: Rect) {
             SliderDrag::FxArcSweep => HitId::RegisterSlot(124),
             SliderDrag::FxArcThick => HitId::RegisterSlot(125),
             SliderDrag::FxRadarTrail => HitId::RegisterSlot(126),
+            SliderDrag::FxBackdropIntensity => HitId::RegisterSlot(127),
+            SliderDrag::FxBackdropVignette => HitId::RegisterSlot(128),
         },
         cursor: CursorKind::Pointer,
     });

@@ -206,14 +206,33 @@ pub fn draw_hud_panel(
 
     let accent = config.accent_override.unwrap_or(theme.palette.primary);
     let highlight = config.highlight_override.unwrap_or(theme.palette.warning);
-    let fill = theme.palette.card.with_alpha(if theme.scheme.is_dark() { 0.88 } else { 0.94 });
+    let fill = theme.palette.card.with_alpha(if theme.scheme.is_dark() { 0.92 } else { 0.96 });
     let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
         0.95
     } else if theme.scheme.is_dark() {
-        0.56
+        0.36
     } else {
-        0.72
+        0.48
     });
+
+    if !theme.scheme.is_high_contrast() {
+        dl.rect_shadow(
+            rect.inset(1.5),
+            config.chamfer * 0.65,
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+            theme.palette.shadow_soft.mul_alpha(0.65),
+            0.0,
+            6.0,
+            14.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            Color::TRANSPARENT,
+            false,
+        );
+    }
 
     dl.chamfer_rect(
         rect,
@@ -863,13 +882,13 @@ pub fn draw_hud_reactor(
         bright.with_alpha(0.82),
     );
 
-    // 5. Inner core ring frame
+    // 5. Inner core ring frame with recessed optical well for crisp center legibility
     let core_r = radius * 0.44;
     let core_box = Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0);
     dl.round_rect(
         core_box,
         core_r,
-        theme.palette.canvas.with_alpha(0.76),
+        theme.palette.well.with_alpha(0.84),
     );
     dl.arc_ring(core_box, 0.0, TAU, 1.6, bright.with_alpha(0.72), bright.with_alpha(0.72));
 
@@ -942,6 +961,35 @@ pub fn draw_hud_reactor(
     text.draw(dl, atlas, &title_disp, cx - tw * 0.5, top_y, None, title_st);
     text.draw(dl, atlas, &val_disp, cx - vw * 0.5, top_y + th + 2.0, None, val_st);
     text.draw(dl, atlas, &sub_disp, cx - sw * 0.5, top_y + th + vh + 4.0, None, sub_st);
+}
+
+/// Layers an interactive pointer-reactive specular spotlight & edge glow (FX Mode 17) tailored
+/// to a diagonally chamfered tactical HUD panel (`ChamferMask::DIAGONAL`).
+pub fn draw_hud_spotlight(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    chamfer: f32,
+    pointer: Point,
+) {
+    if rect.is_empty() || !theme.ambient_effects || theme.scheme.is_high_contrast() {
+        return;
+    }
+    dl.surface_spotlight(
+        rect,
+        pointer,
+        -chamfer.max(1.0),
+        theme.palette.primary_soft.with_alpha(if theme.scheme.is_light() {
+            0.06
+        } else {
+            0.085
+        }),
+        theme.palette.warning.with_alpha(if theme.scheme.is_light() {
+            0.38
+        } else {
+            0.52
+        }),
+    );
 }
 
 /// Draws an interactive, angular Space-HUD scrollbar directly from a Vellum [`ScrollAreaLayout`]

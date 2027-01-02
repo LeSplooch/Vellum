@@ -234,7 +234,14 @@ impl VellumApp for TacticalHudApp {
         let safe = ctx.safe_rect();
         let t = self.anim_time;
 
-        // 1. Procedural GPU tactical grid backdrop (FX Mode 13) + sweeping gold top rail
+        // 1. Volumetric atmospheric depth backdrop (FX Mode 16) + procedural grid (FX Mode 13) + sweeping gold top rail
+        draw_atmospheric_backdrop(
+            ctx.draw,
+            &theme,
+            safe,
+            t,
+            self.animate && !ctx.reduced_motion,
+        );
         ctx.draw.hud_grid(
             safe,
             44.0,
@@ -406,6 +413,7 @@ impl VellumApp for TacticalHudApp {
                 ..Default::default()
             },
         );
+        draw_hud_spotlight(ctx.draw, &theme, left_rect, 12.0, self.pointer);
         let meter_cfg = HudMeterConfig::from_theme(&theme);
         let telemetry_rows = [
             ("GPU SHADER BUDGET", "30 / 31 REG", 30.0 / 31.0, theme.palette.warning),
@@ -544,6 +552,7 @@ impl VellumApp for TacticalHudApp {
                 ..Default::default()
             },
         );
+        draw_hud_spotlight(ctx.draw, &theme, reactor_panel, 12.0, self.pointer);
         self.reactor_rect = reactor_inner;
         let blips = [
             RadarBlip {
@@ -627,6 +636,7 @@ impl VellumApp for TacticalHudApp {
                 ..Default::default()
             },
         );
+        draw_hud_spotlight(ctx.draw, &theme, chart_panel, 12.0, self.pointer);
         let mut live_a = self.frame_samples.clone();
         let mut live_b = self.batch_samples.clone();
         for i in 0..live_a.len() {
@@ -666,6 +676,7 @@ impl VellumApp for TacticalHudApp {
                 ..Default::default()
             },
         );
+        draw_hud_spotlight(ctx.draw, &theme, right_rect, 12.0, self.pointer);
         self.feed_rect = right_inner;
         let selected = self.selected_row;
         let pointer = self.pointer;

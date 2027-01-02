@@ -74,6 +74,22 @@ impl SurfaceStyle {
             border_color: self.border_color.lerp(other.border_color, t),
         }
     }
+
+    pub fn lerp_oklch(&self, other: &Self, t: f32) -> Self {
+        Self {
+            top: self.top.lerp_oklch(other.top, t),
+            bottom: self.bottom.lerp_oklch(other.bottom, t),
+            shadow_color: self.shadow_color.lerp_oklch(other.shadow_color, t),
+            shadow_offset: [
+                lerpf(self.shadow_offset[0], other.shadow_offset[0], t),
+                lerpf(self.shadow_offset[1], other.shadow_offset[1], t),
+            ],
+            shadow_blur: lerpf(self.shadow_blur, other.shadow_blur, t),
+            sheen_alpha: lerpf(self.sheen_alpha, other.sheen_alpha, t),
+            border_width: lerpf(self.border_width, other.border_width, t),
+            border_color: self.border_color.lerp_oklch(other.border_color, t),
+        }
+    }
 }
 
 /// Semantic color palette with arbitrary app-defined `custom_colors` extensions.
@@ -165,6 +181,52 @@ impl SemanticPalette {
             custom_colors,
         }
     }
+
+    pub fn lerp_oklch(&self, other: &Self, t: f32) -> Self {
+        let mut custom_colors = BTreeMap::new();
+        for (k, &a) in &self.custom_colors {
+            let b = other.custom_colors.get(k).copied().unwrap_or(a);
+            custom_colors.insert(k.clone(), a.lerp_oklch(b, t));
+        }
+        for (k, &b) in &other.custom_colors {
+            custom_colors.entry(k.clone()).or_insert_with(|| b);
+        }
+
+        Self {
+            canvas: self.canvas.lerp_oklch(other.canvas, t),
+            well: self.well.lerp_oklch(other.well, t),
+            pane: self.pane.lerp_oklch(other.pane, t),
+            card: self.card.lerp_oklch(other.card, t),
+            elevated: self.elevated.lerp_oklch(other.elevated, t),
+
+            primary: self.primary.lerp_oklch(other.primary, t),
+            primary_deep: self.primary_deep.lerp_oklch(other.primary_deep, t),
+            primary_soft: self.primary_soft.lerp_oklch(other.primary_soft, t),
+            secondary: self.secondary.lerp_oklch(other.secondary, t),
+            secondary_deep: self.secondary_deep.lerp_oklch(other.secondary_deep, t),
+
+            success: self.success.lerp_oklch(other.success, t),
+            warning: self.warning.lerp_oklch(other.warning, t),
+            danger: self.danger.lerp_oklch(other.danger, t),
+            danger_surface: self.danger_surface.lerp_oklch(other.danger_surface, t),
+            info: self.info.lerp_oklch(other.info, t),
+
+            ink: self.ink.lerp_oklch(other.ink, t),
+            ink_strong: self.ink_strong.lerp_oklch(other.ink_strong, t),
+            ink_muted: self.ink_muted.lerp_oklch(other.ink_muted, t),
+            ink_dim: self.ink_dim.lerp_oklch(other.ink_dim, t),
+            ink_on_primary: self.ink_on_primary.lerp_oklch(other.ink_on_primary, t),
+
+            shadow_deep: self.shadow_deep.lerp_oklch(other.shadow_deep, t),
+            shadow_soft: self.shadow_soft.lerp_oklch(other.shadow_soft, t),
+            glow_primary: self.glow_primary.lerp_oklch(other.glow_primary, t),
+            glow_secondary: self.glow_secondary.lerp_oklch(other.glow_secondary, t),
+            selection: self.selection.lerp_oklch(other.selection, t),
+            focus_ring: self.focus_ring.lerp_oklch(other.focus_ring, t),
+
+            custom_colors,
+        }
+    }
 }
 
 /// Complete surface styling table across all 5 `Elevation` tiers and interactive widget surfaces,
@@ -223,6 +285,30 @@ impl SurfaceTokens {
             scrollbar_thumb_hover: self
                 .scrollbar_thumb_hover
                 .lerp(&other.scrollbar_thumb_hover, t),
+        }
+    }
+
+    pub fn lerp_oklch(&self, other: &Self, t: f32) -> Self {
+        Self {
+            z0_canvas: self.z0_canvas.lerp_oklch(&other.z0_canvas, t),
+            z0_well: self.z0_well.lerp_oklch(&other.z0_well, t),
+            z1_pane: self.z1_pane.lerp_oklch(&other.z1_pane, t),
+            z2_card: self.z2_card.lerp_oklch(&other.z2_card, t),
+            z3_elevated: self.z3_elevated.lerp_oklch(&other.z3_elevated, t),
+            button: self.button.lerp_oklch(&other.button, t),
+            button_hover: self.button_hover.lerp_oklch(&other.button_hover, t),
+            button_primary: self.button_primary.lerp_oklch(&other.button_primary, t),
+            control: self.control.lerp_oklch(&other.control, t),
+            pill: self.pill.lerp_oklch(&other.pill, t),
+            input: self.input.lerp_oklch(&other.input, t),
+            overlay: self.overlay.lerp_oklch(&other.overlay, t),
+            tooltip: self.tooltip.lerp_oklch(&other.tooltip, t),
+            toast: self.toast.lerp_oklch(&other.toast, t),
+            scrollbar_track: self.scrollbar_track.lerp_oklch(&other.scrollbar_track, t),
+            scrollbar_thumb: self.scrollbar_thumb.lerp_oklch(&other.scrollbar_thumb, t),
+            scrollbar_thumb_hover: self
+                .scrollbar_thumb_hover
+                .lerp_oklch(&other.scrollbar_thumb_hover, t),
         }
     }
 }
@@ -566,6 +652,65 @@ impl Theme {
     /// Returns the effective vertical row gap for the current `Density`.
     pub fn row_gap(&self) -> f32 {
         self.spacing.row_gap_for(self.density)
+    }
+
+    /// Ensures `fg` achieves at least `min_ratio` WCAG contrast against `bg` (automatically
+    /// raised to `7.0:1` when `self.scheme` is `HighContrast`).
+    pub fn ensure_contrast(&self, fg: Color, bg: Color, min_ratio: f32) -> Color {
+        let ratio = if self.scheme.is_high_contrast() {
+            min_ratio.max(7.0)
+        } else {
+            min_ratio
+        };
+        fg.ensure_contrast(bg, ratio)
+    }
+
+    /// Returns a muted foreground ink guaranteed readable on `bg` (`>= 4.5:1`, or `7.0:1` AAA on
+    /// `HighContrast`).
+    pub fn readable_muted(&self, bg: Color) -> Color {
+        self.ensure_contrast(self.palette.ink_muted, bg, 4.5)
+    }
+
+    /// Returns an accent foreground color guaranteed readable on `bg` (`>= 4.5:1`, or `7.0:1` AAA
+    /// on `HighContrast`) while preserving accent hue via OKLCH lightness adjustment.
+    pub fn readable_accent(&self, accent: Color, bg: Color) -> Color {
+        self.ensure_contrast(accent, bg, 4.5)
+    }
+
+    /// Perceptually smooth OKLCH theme interpolation between `self` and `other`.
+    pub fn lerp_oklch(&self, other: &Self, t: f32) -> Self {
+        let k = t.clamp(0.0, 1.0);
+        let pick_other = k >= 0.5;
+        Self {
+            name: if pick_other {
+                other.name.clone()
+            } else {
+                self.name.clone()
+            },
+            scheme: if pick_other { other.scheme } else { self.scheme },
+            palette: self.palette.lerp_oklch(&other.palette, k),
+            surfaces: self.surfaces.lerp_oklch(&other.surfaces, k),
+            radii: self.radii.lerp(&other.radii, k),
+            spacing: self.spacing.lerp(&other.spacing, k),
+            typography: self.typography.lerp(&other.typography, k),
+            motion: self.motion.lerp(&other.motion, k),
+            density: if pick_other {
+                other.density
+            } else {
+                self.density
+            },
+            font_scale: lerpf(self.font_scale, other.font_scale, k),
+            reduced_motion: if pick_other {
+                other.reduced_motion
+            } else {
+                self.reduced_motion
+            },
+            ambient_effects: if pick_other {
+                other.ambient_effects
+            } else {
+                self.ambient_effects
+            },
+        }
     }
 
     /// Smoothly interpolates every continuous visual token between `self` and `other`

@@ -184,8 +184,8 @@ pub fn render(
         ),
         (
             Room::Shaders,
-            "03 // SDF & 16-MODE GPU FX (0..=15)",
-            "5 sdf.wgsl modes (pack2x16float in 30 <= 31 regs) + all 16 fx.wgsl modes including vector lines, area fills, 45° chamfer HUDs, tactical grids, orbital arcs & radar.",
+            "03 // SDF & 18-MODE GPU FX (0..=17)",
+            "5 sdf.wgsl modes (pack2x16float in 30 <= 31 regs) + all 18 fx.wgsl modes including volumetric depth backdrops, pointer spotlights, chamfer HUDs, orbital arcs & radar.",
             "SDF.WGSL · FX.WGSL",
         ),
         (
@@ -247,6 +247,7 @@ pub fn render(
                 ..Default::default()
             },
         );
+        draw_hud_spotlight(dl, theme, card_r, 10.0, app.pointer);
 
         let desc_s = TextStyle::sans(12.2, readable_muted(theme, theme.palette.card));
         text.draw_wrapped(dl, atlas, desc, inner.x, inner.y, inner.w, desc_s);
@@ -337,6 +338,7 @@ fn render_left_engine_wing(
             ..Default::default()
         },
     );
+    draw_hud_spotlight(dl, theme, panel, 14.0, app.pointer);
 
     let mut y = inner.y;
     let h1_size = if mobile { 21.0 } else { 24.0 };
@@ -353,7 +355,7 @@ fn render_left_engine_wing(
     text.draw(dl, atlas, "ZERO HOUSE LOOK", inner.x, y, Some(inner.w), h1_acc);
     y += hh2 + 8.0;
 
-    let lead = "Live wgpu + taffy + cosmic-text in WebAssembly. Analytical SDF & 16-mode GPU FX, flat-scratch batching, and zero-idle 0 FPS rendering.";
+    let lead = "Live wgpu + taffy + cosmic-text in WebAssembly. Analytical SDF & 18-mode GPU FX, flat-scratch batching, and zero-idle 0 FPS rendering.";
     let lead_s = TextStyle::sans(12.2, readable_muted(theme, theme.palette.card));
     let (_, lh) = text.measure_wrapped(lead, lead_s, inner.w);
     text.draw_wrapped(dl, atlas, lead, inner.x, y, inner.w, lead_s);
@@ -554,7 +556,7 @@ fn render_center_orbital_reactor(
             active: true,
         },
         RadarBlip {
-            label: "FX-16",
+            label: "FX-18",
             angle_rad: 0.56,
             radius_norm: 0.78,
             color: theme.palette.warning,
@@ -669,6 +671,7 @@ fn render_right_capabilities_wing(
             ..Default::default()
         },
     );
+    draw_hud_spotlight(dl, theme, panel, 14.0, app.pointer);
 
     let mut y = inner.y;
     let backend_lbl = format!("{} // ACTIVE", app.gpu_backend_label.to_uppercase());
@@ -695,59 +698,11 @@ fn render_right_capabilities_wing(
     );
     y += 10.0;
 
-    // 4 Subsystem Capability Meters
-    let caps = [
-        ("FX SHADERS", 1.0, "16 / 16", theme.palette.warning),
-        ("SDF MODES", 1.0, "5 + FX", theme.palette.primary_soft),
-        ("SDF ICONS", 1.0, "61 CORE", theme.palette.info),
-        ("CRATE DAG", 1.0, "11 CRATES", theme.palette.success),
-    ];
-    let lbl_w = 84.0;
-    let val_w = 64.0;
-    let meter_w = (inner.w - lbl_w - val_w - 14.0).max(48.0);
-    let lbl_col = readable_accent(theme, theme.palette.primary_soft, theme.palette.card);
-    for (lbl, pct, val, col) in caps {
-        text.draw(
-            dl,
-            atlas,
-            lbl,
-            inner.x,
-            y + 2.0,
-            None,
-            TextStyle::sans_bold(10.2, lbl_col).with_letter_spacing(0.8),
-        );
-        let mcfg = HudMeterConfig {
-            segments: 10,
-            slant_px: 3.5,
-            gap_px: 3.0,
-            active_color: col,
-            peak_color: theme.palette.ink_strong,
-            inactive_color: theme.palette.primary.with_alpha(0.18),
-        };
-        draw_hud_meter(
-            dl,
-            Rect::new(inner.x + lbl_w + 4.0, y + 4.0, meter_w, 10.0),
-            pct,
-            &mcfg,
-        );
-        let vst = mono_style(10.5, 600, theme.palette.ink_strong);
-        let (vw, _) = text.measure(val, vst, None);
-        text.draw(dl, atlas, val, inner.right() - vw, y + 1.0, None, vst);
-        y += 30.0;
-    }
-
-    y += 4.0;
-    dl.rect(
-        Rect::new(inner.x, y, inner.w, 1.0),
-        theme.palette.primary.with_alpha(0.28),
-    );
-    y += 10.0;
-
-    // Direct 4-Mood Tiberius Switcher (instant smooth Theme::lerp!)
+    // Direct 4-Mood Adaptive Swatch Matrix (replaces decorative 100%-filled bars with live controls)
     text.draw(
         dl,
         atlas,
-        "ADAPTIVE HUD MOOD (LIVE THEME::LERP)",
+        "ADAPTIVE HUD MOOD MATRIX (OKLCH VERIFIED)",
         inner.x,
         y,
         Some(inner.w),
@@ -757,36 +712,64 @@ fn render_right_capabilities_wing(
     y += 18.0;
 
     let m_gap = 6.0;
-    let mw = (inner.w - m_gap * 3.0) / 4.0;
-    let mood_colors = [
-        Color::from_hex(0xE0303C),
-        Color::from_hex(0x14C8E0),
-        Color::from_hex(0x9B4DFF),
-        Color::from_hex(0xF07824),
+    let mw = (inner.w - m_gap) * 0.5;
+    let mh = 50.0;
+    let mood_meta = [
+        (ThemePreset::JarvisOverdrive, Color::from_hex(0xE0303C), "#E0303C"),
+        (ThemePreset::JarvisCalm, Color::from_hex(0x14C8E0), "#14C8E0"),
+        (ThemePreset::JarvisAiActive, Color::from_hex(0x9B4DFF), "#9B4DFF"),
+        (ThemePreset::JarvisElevated, Color::from_hex(0xF07824), "#F07824"),
     ];
-    for (i, preset) in ThemePreset::HUD_MOODS.into_iter().enumerate() {
-        let mr = Rect::new(inner.x + i as f32 * (mw + m_gap), y, mw, 30.0);
+    for (i, (preset, swatch, hex_lbl)) in mood_meta.into_iter().enumerate() {
+        let mr = Rect::new(
+            inner.x + (i % 2) as f32 * (mw + m_gap),
+            y + (i / 2) as f32 * (mh + m_gap),
+            mw,
+            mh,
+        );
         let sel = app.active_preset == preset;
         let hov = app.hovered_hit == Some(HitId::ThemeQuick(preset));
-        draw_hud_button(
-            dl,
-            text,
-            atlas,
-            icons,
-            theme,
+        let tile_bg = if sel {
+            theme.palette.card.lerp(swatch, 0.22)
+        } else if hov {
+            theme.palette.card.lerp(swatch, 0.14)
+        } else {
+            theme.palette.well.with_alpha(0.92)
+        };
+        dl.chamfer_rect(
             mr,
-            preset.short_label(),
-            &HudButtonConfig {
-                chamfer: 5.0,
-                corner_mask: ChamferMask::DIAGONAL,
-                active: sel,
-                hovered: hov,
-                accent_override: Some(mood_colors[i]),
-                font_size: 9.8,
-                letter_spacing: 0.7,
-                bottom_indicator: sel,
-                ..Default::default()
+            6.0,
+            tile_bg,
+            if sel { 1.4 } else { 1.0 },
+            if sel {
+                theme.palette.warning
+            } else if hov {
+                swatch.with_alpha(0.85)
+            } else {
+                swatch.with_alpha(0.32)
             },
+            ChamferMask::DIAGONAL,
+        );
+        dl.round_rect(Rect::new(mr.x + 10.0, mr.y + 13.0, 10.0, 24.0), 3.0, swatch);
+        let ratio = theme.palette.ink.contrast_ratio(tile_bg);
+        let grade = if ratio >= 7.0 { "AAA" } else { "AA" };
+        text.draw(
+            dl,
+            atlas,
+            preset.short_label(),
+            mr.x + 28.0,
+            mr.y + 10.0,
+            None,
+            TextStyle::sans_bold(10.6, theme.palette.ink_strong).with_letter_spacing(0.8),
+        );
+        text.draw(
+            dl,
+            atlas,
+            &format!("{hex_lbl} · {grade}"),
+            mr.x + 28.0,
+            mr.y + 27.0,
+            None,
+            mono_style(9.6, 500, readable_muted(theme, tile_bg)),
         );
         app.hits.push(HitTarget {
             rect: mr,
@@ -794,7 +777,36 @@ fn render_right_capabilities_wing(
             cursor: CursorKind::Pointer,
         });
     }
-    y += 38.0;
+    y += mh * 2.0 + m_gap + 10.0;
+
+    // Live Command Palette Quick-Launch Bar
+    let cmd_r = Rect::new(inner.x, y, inner.w, 34.0);
+    draw_hud_button(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        cmd_r,
+        "COMMAND PALETTE (CTRL+K)",
+        &HudButtonConfig {
+            chamfer: 6.0,
+            corner_mask: ChamferMask::DIAGONAL,
+            active: false,
+            hovered: app.hovered_hit == Some(HitId::OpenCommandPalette),
+            accent_override: Some(theme.palette.warning),
+            icon: Some(CoreIcon::Search),
+            font_size: 10.4,
+            letter_spacing: 0.9,
+            ..Default::default()
+        },
+    );
+    app.hits.push(HitTarget {
+        rect: cmd_r,
+        id: HitId::OpenCommandPalette,
+        cursor: CursorKind::Pointer,
+    });
+    y += 42.0;
 
     // Keyboard shortcuts & reactor hint well (vertically balanced inside panel)
     let keys_h = 46.0_f32.min((inner.bottom() - y).max(40.0));
@@ -807,8 +819,8 @@ fn render_right_capabilities_wing(
         theme.palette.primary.with_alpha(0.32),
         ChamferMask::DIAGONAL,
     );
-    let k1 = "KEYS  1-7 SECTORS · T MOOD · M FX/0FPS · B BATCH";
-    let k2 = "CORE  CLICK REACTOR TO CYCLE MOOD · DRAG SCROLLBARS";
+    let k1 = "KEYS  CTRL+K PALETTE · 1-7 SECTORS · T MOOD · M 0FPS";
+    let k2 = "CORE  18 FX MODES · POLARITY TEXT · OKLCH TOKENS";
     let line_top = keys_well.y + ((keys_h - 30.0) * 0.5).max(5.0);
     text.draw(
         dl,

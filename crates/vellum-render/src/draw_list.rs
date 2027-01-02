@@ -1,8 +1,8 @@
 //! Dense Structure-of-Arrays (SoA) per-frame [`DrawList`] preserving exact painter's Z-order
-//! across SDF boxes, textured quads, external images, 10-mode procedural FX, and custom WGSL passes.
+//! across SDF boxes, textured quads, external images, 18-mode procedural FX, and custom WGSL passes.
 
 use bytemuck::{Pod, Zeroable};
-use vellum_core::{Color, CornerRadii, Rect};
+use vellum_core::{Color, CornerRadii, Point, Rect};
 
 use crate::atlas::{AtlasEntry, TextureAtlas};
 use crate::custom_pass::CustomPipelineId;
@@ -1247,7 +1247,7 @@ impl DrawList {
     }
 
     // -----------------------------------------------------------------------
-    // High-level 10-Mode Procedural FX primitives (logical pixels)
+    // High-level 18-Mode Procedural FX primitives (logical pixels)
     // -----------------------------------------------------------------------
 
     /// FX mode 0: Ambient light bleed pool.
@@ -1289,6 +1289,20 @@ impl DrawList {
         color_end: Color,
         color_start: Color,
     ) {
+        self.radial_gauge_with_polarity(r, pct, thickness, color_end, color_start, false);
+    }
+
+    /// FX mode 2: 270-degree radial arc gauge with explicit light/dark track polarity so
+    /// unfilled arcs stay crisp on both parchment light themes and deep dark canvases.
+    pub fn radial_gauge_with_polarity(
+        &mut self,
+        r: Rect,
+        pct: f32,
+        thickness: f32,
+        color_end: Color,
+        color_start: Color,
+        is_light: bool,
+    ) {
         let px = self.px_rect(r);
         if !self.intersects_clip(px, 0.0, 0.0) {
             return;
@@ -1297,7 +1311,12 @@ impl DrawList {
             rect: px,
             color_a: color_end.to_linear(),
             color_b: color_start.to_linear(),
-            params: [2.0, pct, thickness * self.scale_factor, 0.0],
+            params: [
+                2.0,
+                pct,
+                thickness * self.scale_factor,
+                if is_light { 1.0 } else { 0.0 },
+            ],
             clip_rect: self.current_clip(),
         });
     }
@@ -1446,6 +1465,29 @@ impl DrawList {
         color_end: Color,
         color_start: Color,
     ) {
+        self.progress_ring_with_polarity(
+            r,
+            pct,
+            thickness,
+            handle_radius,
+            color_end,
+            color_start,
+            false,
+        );
+    }
+
+    /// FX mode 9: 360-degree circular progress ring with explicit light/dark track polarity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn progress_ring_with_polarity(
+        &mut self,
+        r: Rect,
+        pct: f32,
+        thickness: f32,
+        handle_radius: f32,
+        color_end: Color,
+        color_start: Color,
+        is_light: bool,
+    ) {
         let px = self.px_rect(r);
         if !self.intersects_clip(px, 0.0, 0.0) {
             return;
@@ -1460,6 +1502,8 @@ impl DrawList {
         } else {
             0.0
         };
+        let handle_px = clamped_handle * self.scale_factor;
+        let encoded_handle = if is_light { -(handle_px + 1.0) } else { handle_px };
         self.push_fx(FxInstance {
             rect: px,
             color_a: color_end.to_linear(),
@@ -1468,7 +1512,7 @@ impl DrawList {
                 9.0,
                 clamped_pct,
                 thickness.max(1.0) * self.scale_factor,
-                clamped_handle * self.scale_factor,
+                encoded_handle,
             ],
             clip_rect: self.current_clip(),
         });
@@ -1845,6 +1889,109 @@ impl DrawList {
         });
     }
 
+    /// FX mode 16: Single-quad volumetric atmospheric depth backdrop with dual drifting light
+    /// lobes, optical edge vignette, and IGN anti-banding dithering (`drift_speed = 0.0` for
+    /// static 0-FPS idle / reduced motion).
+    #[allow(clippy::too_many_arguments)]
+    pub fn volumetric_backdrop(
+        &mut self,
+        rect: Rect,
+        primary_glow: Color,
+        secondary_glow: Color,
+        drift_speed: f32,
+        intensity: f32,
+        vignette: f32,
+    ) {
+        if rect.is_empty()
+            || (primary_glow.a <= 0.001 && secondary_glow.a <= 0.001 && vignette <= 0.001)
+        {
+            return;
+        }
+        let px = self.px_rect(rect);
+        if !self.intersects_clip(px, 0.0, 0.0) {
+            return;
+        }
+        let spd = if drift_speed.is_finite() {
+            drift_speed.max(0.0)
+        } else {
+            0.0
+        };
+        let int = if intensity.is_finite() {
+            intensity.clamp(0.0, 1.5)
+        } else {
+            1.0
+        };
+        let vig = if vignette.is_finite() {
+            vignette.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.push_fx(FxInstance {
+            rect: px,
+            color_a: primary_glow.to_linear(),
+            color_b: secondary_glow.to_linear(),
+            params: [16.0, spd, int, vig],
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// FX mode 17: Interactive pointer-reactive specular spotlight & edge illumination clipped
+    /// to a rounded rectangle (`radius_or_neg_chamfer >= 0.0`) or diagonal chamfered HUD panel
+    /// (`radius_or_neg_chamfer < 0.0`). Emits zero ops when the pointer is far from `rect`.
+    pub fn surface_spotlight(
+        &mut self,
+        rect: Rect,
+        pointer: Point,
+        radius_or_neg_chamfer: f32,
+        sheen_color: Color,
+        border_color: Color,
+    ) {
+        if rect.is_empty()
+            || !pointer.x.is_finite()
+            || !pointer.y.is_finite()
+            || (sheen_color.a <= 0.001 && border_color.a <= 0.001)
+        {
+            return;
+        }
+        // Proximity cull on CPU so distant cards emit zero FX instances.
+        let reach = rect.w.min(rect.h).mul_add(0.85, 0.0).clamp(110.0, 280.0) * 1.15;
+        let dx = if pointer.x < rect.x {
+            rect.x - pointer.x
+        } else if pointer.x > rect.right() {
+            pointer.x - rect.right()
+        } else {
+            0.0
+        };
+        let dy = if pointer.y < rect.y {
+            rect.y - pointer.y
+        } else if pointer.y > rect.bottom() {
+            pointer.y - rect.bottom()
+        } else {
+            0.0
+        };
+        if dx * dx + dy * dy > reach * reach {
+            return;
+        }
+        let px = self.px_rect(rect);
+        if !self.intersects_clip(px, 0.0, 0.0) {
+            return;
+        }
+        let pu = (pointer.x - rect.x) / rect.w.max(1.0);
+        let pv = (pointer.y - rect.y) / rect.h.max(1.0);
+        let corner_px = if radius_or_neg_chamfer.is_finite() {
+            radius_or_neg_chamfer * self.scale_factor
+        } else {
+            0.0
+        };
+        self.push_fx(FxInstance {
+            rect: px,
+            color_a: sheen_color.to_linear(),
+            color_b: border_color.to_linear(),
+            params: [17.0, pu, pv, corner_px],
+            clip_rect: self.current_clip(),
+        });
+    }
+
     /// Draws an analytical anti-aliased solid circle centered at `(cx, cy)` with logical `radius`.
     pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, fill: Color) {
         if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.05 {
@@ -1954,5 +2101,73 @@ mod vector_primitive_tests {
         dl.arc_polyline(10.0, 10.0, 40.0, 0.0, 0.0, 2.0, Color::WHITE);
         dl.arc_polyline(10.0, 10.0, 40.0, 0.0, 1.0, 2.0, Color::TRANSPARENT);
         assert_eq!(dl.len(), before);
+    }
+
+    #[test]
+    fn fx_modes_16_17_and_gauge_polarity_emit_expected_params() {
+        let mut dl = DrawList::new(1280.0, 800.0, 2.0);
+        let full = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+        dl.volumetric_backdrop(
+            full,
+            Color::from_hex_a(0xE0303C, 0.14),
+            Color::from_hex_a(0xFFB22E, 0.10),
+            0.5,
+            0.9,
+            0.35,
+        );
+        assert_eq!(dl.fx_cmds.len(), 1);
+        assert_eq!(dl.fx_cmds[0].params[0], 16.0);
+        assert!((dl.fx_cmds[0].params[1] - 0.5).abs() < 1e-5);
+        assert!((dl.fx_cmds[0].params[2] - 0.9).abs() < 1e-5);
+        assert!((dl.fx_cmds[0].params[3] - 0.35).abs() < 1e-5);
+
+        let card = Rect::new(100.0, 100.0, 240.0, 160.0);
+        // Far pointer is culled with zero FX commands emitted.
+        dl.surface_spotlight(
+            card,
+            Point::new(900.0, 700.0),
+            -12.0,
+            Color::from_hex_a(0xFFFFFF, 0.08),
+            Color::from_hex_a(0xFFB22E, 0.50),
+        );
+        assert_eq!(dl.fx_cmds.len(), 1);
+
+        // Near pointer emits FX mode 17 with scaled chamfer parameter.
+        dl.surface_spotlight(
+            card,
+            Point::new(220.0, 180.0),
+            -12.0,
+            Color::from_hex_a(0xFFFFFF, 0.08),
+            Color::from_hex_a(0xFFB22E, 0.50),
+        );
+        assert_eq!(dl.fx_cmds.len(), 2);
+        assert_eq!(dl.fx_cmds[1].params[0], 17.0);
+        assert!((dl.fx_cmds[1].params[1] - 0.5).abs() < 1e-4);
+        assert!((dl.fx_cmds[1].params[2] - 0.5).abs() < 1e-4);
+        assert!((dl.fx_cmds[1].params[3] + 24.0).abs() < 1e-4);
+
+        dl.radial_gauge_with_polarity(
+            Rect::new(40.0, 40.0, 100.0, 100.0),
+            0.75,
+            8.0,
+            Color::from_hex(0x9E4B0C),
+            Color::from_hex(0x6639B6),
+            true,
+        );
+        assert_eq!(dl.fx_cmds[2].params[0], 2.0);
+        assert_eq!(dl.fx_cmds[2].params[3], 1.0);
+
+        dl.progress_ring_with_polarity(
+            Rect::new(160.0, 40.0, 100.0, 100.0),
+            0.60,
+            6.0,
+            4.0,
+            Color::from_hex(0x9E4B0C),
+            Color::from_hex(0x6639B6),
+            true,
+        );
+        assert_eq!(dl.fx_cmds[3].params[0], 9.0);
+        assert!((dl.fx_cmds[3].params[3] + 9.0).abs() < 1e-4);
     }
 }

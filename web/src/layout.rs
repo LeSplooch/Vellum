@@ -194,7 +194,7 @@ pub fn draw_room_header(
 
     let sub_y = rule_y + 10.0;
     let sub_s = TextStyle::sans(if mobile { 12.5 } else { 13.5 }, readable_muted(theme, theme.palette.canvas));
-    let sub_w = max_w.min(820.0);
+    let sub_w = max_w.min(PROSE_MAX_MEASURE_DP);
     let (_, sub_h) = text.measure_wrapped(subtitle, sub_s, sub_w);
     text.draw_wrapped(dl, atlas, subtitle, x, sub_y, sub_w, sub_s);
 
@@ -467,6 +467,55 @@ pub fn draw_top_bar(
     });
     rx -= 6.0;
 
+    // 2b. Compact Command Palette Trigger (Ctrl+K / Cmd+K)
+    if !mobile {
+        let cmd_w = 64.0;
+        rx -= cmd_w;
+        let cmd_r = Rect::new(rx, row_y, cmd_w, ctrl_h);
+        let cmd_hov = app.hovered_hit == Some(HitId::OpenCommandPalette);
+        dl.chamfer_rect(
+            cmd_r,
+            5.0,
+            if cmd_hov || app.command_palette.open {
+                theme.palette.card.lerp(theme.palette.warning, 0.20)
+            } else {
+                theme.palette.well.with_alpha(0.92)
+            },
+            1.0,
+            if cmd_hov || app.command_palette.open {
+                theme.palette.warning
+            } else {
+                theme.palette.primary.with_alpha(0.28)
+            },
+            ChamferMask::DIAGONAL,
+        );
+        let cmd_st = mono_style(
+            9.8,
+            600,
+            if cmd_hov || app.command_palette.open {
+                theme.palette.warning
+            } else {
+                readable_muted(theme, theme.palette.well)
+            },
+        );
+        let (cw, ch) = text.measure("CTRL+K", cmd_st, None);
+        text.draw(
+            dl,
+            atlas,
+            "CTRL+K",
+            cmd_r.x + (cmd_r.w - cw) * 0.5,
+            cmd_r.y + (cmd_r.h - ch) * 0.5,
+            None,
+            cmd_st,
+        );
+        app.hits.push(HitTarget {
+            rect: cmd_r,
+            id: HitId::OpenCommandPalette,
+            cursor: CursorKind::Pointer,
+        });
+        rx -= 6.0;
+    }
+
     // 3. Live FX / 0FPS zero-idle toggle plate
     let fx_lbl = if app.is_hud_animated() { "FX" } else { "0FPS" };
     let fx_w = if app.is_hud_animated() { 42.0 } else { 52.0 };
@@ -563,30 +612,61 @@ pub fn draw_top_bar(
             } else {
                 format!("{} {}", room.code(), room.label())
             };
-            draw_hud_button(
-                dl,
-                text,
-                atlas,
-                icons,
-                theme,
-                rr,
-                &lbl,
-                &HudButtonConfig {
-                    chamfer: 6.0,
-                    corner_mask: ChamferMask::DIAGONAL,
-                    active,
-                    hovered,
-                    accent_override: Some(if active {
-                        theme.palette.warning
-                    } else {
-                        theme.palette.primary_soft
-                    }),
-                    font_size: if compact_nav { 10.0 } else { 10.6 },
-                    letter_spacing: 0.9,
-                    bottom_indicator: true,
-                    ..Default::default()
-                },
-            );
+            if active {
+                draw_hud_button(
+                    dl,
+                    text,
+                    atlas,
+                    icons,
+                    theme,
+                    rr,
+                    &lbl,
+                    &HudButtonConfig {
+                        chamfer: 6.0,
+                        corner_mask: ChamferMask::DIAGONAL,
+                        active: true,
+                        hovered,
+                        accent_override: Some(theme.palette.warning),
+                        font_size: if compact_nav { 10.0 } else { 10.6 },
+                        letter_spacing: 0.9,
+                        bottom_indicator: true,
+                        ..Default::default()
+                    },
+                );
+            } else {
+                // Quiet inactive top-bar tabs: hover wash only, keeping active sector unmistakable.
+                if hovered {
+                    dl.round_rect(
+                        rr,
+                        4.0,
+                        theme.palette.primary.with_alpha(if theme.scheme.is_light() {
+                            0.10
+                        } else {
+                            0.14
+                        }),
+                    );
+                }
+                let tab_fg = if hovered {
+                    theme.palette.ink_strong
+                } else {
+                    readable_muted(theme, theme.palette.pane)
+                };
+                let tab_st = TextStyle::sans_semibold(
+                    if compact_nav { 10.0 } else { 10.6 },
+                    tab_fg,
+                )
+                .with_letter_spacing(0.9);
+                let (tw, th) = text.measure(&lbl, tab_st, None);
+                text.draw(
+                    dl,
+                    atlas,
+                    &lbl,
+                    rr.x + (rr.w - tw) * 0.5,
+                    rr.y + (rr.h - th) * 0.5,
+                    None,
+                    tab_st,
+                );
+            }
             app.hits.push(HitTarget {
                 rect: rr,
                 id: HitId::NavRoom(room),

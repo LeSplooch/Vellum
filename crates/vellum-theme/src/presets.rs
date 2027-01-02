@@ -19,19 +19,19 @@ use crate::tokens::{
 
 fn default_typography() -> TypographyTokens {
     TypographyTokens {
-        display: 30.0,
-        h1: 22.0,
-        h2: 18.0,
+        display: 32.0,
+        h1: 23.0,
+        h2: 18.5,
         h3: 15.0,
-        body: 13.5,
+        body: 14.0,
         body_sm: 12.5,
-        caption: 11.0,
-        micro: 9.5,
+        caption: 11.5,
+        micro: 10.5,
         mono: 12.5,
-        line_height_tight: 1.2,
-        line_height_body: 1.38,
-        line_height_relaxed: 1.52,
-        line_height_mono: 1.32,
+        line_height_tight: 1.18,
+        line_height_body: 1.46,
+        line_height_relaxed: 1.56,
+        line_height_mono: 1.38,
     }
 }
 
@@ -840,15 +840,23 @@ fn build_jarvis_theme(
     theme.palette.secondary_deep = gold_deep;
     theme.palette.glow_primary = p_col.with_alpha(0.18);
     theme.palette.glow_secondary = gold.with_alpha(0.14);
-    theme.palette.ink = Color::from_hex(0xDCE3E8);
+    theme.palette.ink = Color::from_hex(pale).lerp_oklch(Color::from_hex(0xF6F8FA), 0.35);
     theme.palette.ink_strong = Color::from_hex(pale);
-    theme.palette.ink_muted = Color::from_hex(muted);
-    theme.palette.ink_dim = d_col.lighten(0.18);
-    theme.palette.ink_on_primary = Color::from_hex(0x090708);
+    theme.palette.ink_muted = Color::from_hex(muted).ensure_contrast(theme.palette.elevated, 4.5);
+    theme.palette.ink_dim = Color::from_hex(muted)
+        .lerp_oklch(theme.palette.elevated, 0.24)
+        .ensure_contrast(theme.palette.elevated, 3.8);
+    let cta_ink = Color::from_hex(0x070506);
+    theme.palette.ink_on_primary = if cta_ink.contrast_ratio(p_col) >= 4.5 {
+        cta_ink
+    } else {
+        Color::from_hex(0xFFF8F8)
+    };
     theme.palette.warning = gold;
     theme.palette.success = Color::from_hex(0x2FD08C);
     theme.palette.info = Color::from_hex(0x52EEFF);
     theme.palette.danger = Color::from_hex(0xFF4D5A);
+    theme.palette.danger_surface = theme.palette.card.lerp(Color::from_hex(0xFF4D5A), 0.16);
     theme.palette.selection = d_col;
     theme.palette.focus_ring = gold;
 
@@ -866,52 +874,59 @@ fn build_jarvis_theme(
     theme.surfaces.z0_canvas = SurfaceStyle::flat(theme.palette.canvas);
     theme.surfaces.z0_well.top = theme.palette.well;
     theme.surfaces.z0_well.bottom = theme.palette.well;
-    theme.surfaces.z0_well.border_color = p_col.with_alpha(0.38);
+    theme.surfaces.z0_well.border_color = p_col.with_alpha(0.20);
     theme.surfaces.z0_well.border_width = 1.0;
 
-    theme.surfaces.z1_pane.top = theme.palette.pane;
+    theme.surfaces.z1_pane.top = theme.palette.pane.lighten_oklch(0.014);
     theme.surfaces.z1_pane.bottom = theme.palette.pane;
-    theme.surfaces.z1_pane.border_color = p_col.with_alpha(0.42);
+    theme.surfaces.z1_pane.sheen_alpha = 0.035;
+    theme.surfaces.z1_pane.border_color = p_col.with_alpha(0.24);
     theme.surfaces.z1_pane.border_width = 1.0;
 
-    theme.surfaces.z2_card.top = theme.palette.card;
+    theme.surfaces.z2_card.top = theme.palette.card.lighten_oklch(0.018);
     theme.surfaces.z2_card.bottom = theme.palette.card;
-    theme.surfaces.z2_card.border_color = p_col.with_alpha(0.50);
+    theme.surfaces.z2_card.sheen_alpha = 0.05;
+    theme.surfaces.z2_card.border_color = p_col.with_alpha(0.30);
     theme.surfaces.z2_card.border_width = 1.0;
 
-    theme.surfaces.z3_elevated.top = theme.palette.elevated;
+    theme.surfaces.z3_elevated.top = theme.palette.elevated.lighten_oklch(0.022);
     theme.surfaces.z3_elevated.bottom = theme.palette.elevated;
-    theme.surfaces.z3_elevated.border_color = gold.with_alpha(0.62);
+    theme.surfaces.z3_elevated.sheen_alpha = 0.075;
+    theme.surfaces.z3_elevated.border_color = gold.with_alpha(0.58);
     theme.surfaces.z3_elevated.border_width = 1.0;
 
     theme.surfaces.control.top = theme.palette.card;
     theme.surfaces.control.bottom = theme.palette.well;
-    theme.surfaces.control.border_color = p_col.with_alpha(0.42);
+    theme.surfaces.control.border_color = p_col.with_alpha(0.30);
     theme.surfaces.control.border_width = 1.0;
 
     theme.surfaces.button.top = theme.palette.card;
     theme.surfaces.button.bottom = theme.palette.well;
-    theme.surfaces.button.border_color = p_col.with_alpha(0.42);
+    theme.surfaces.button.border_color = p_col.with_alpha(0.30);
     theme.surfaces.button.border_width = 1.0;
 
-    theme.surfaces.button_hover.top = theme.palette.card.lerp(p_col, 0.22);
+    theme.surfaces.button_hover.top = theme.palette.card.lerp(p_col, 0.24);
     theme.surfaces.button_hover.bottom = theme.palette.card.lerp(p_col, 0.14);
-    theme.surfaces.button_hover.border_color = b_col.with_alpha(0.75);
+    theme.surfaces.button_hover.border_color = b_col.with_alpha(0.78);
     theme.surfaces.button_hover.border_width = 1.0;
 
-    theme.surfaces.button_primary.top = gold;
+    theme.surfaces.button_primary.top = b_col;
     theme.surfaces.button_primary.bottom = p_col;
-    theme.surfaces.button_primary.border_color = gold;
+    theme.surfaces.button_primary.border_color = b_col.with_alpha(0.92);
     theme.surfaces.button_primary.border_width = 1.0;
+    theme.surfaces.button_primary.sheen_alpha = 0.14;
+    theme.surfaces.button_primary.shadow_color = p_col.with_alpha(0.28);
+    theme.surfaces.button_primary.shadow_blur = 14.0;
+    theme.surfaces.button_primary.shadow_offset = [0.0, 3.0];
 
     theme.surfaces.pill.top = theme.palette.card;
     theme.surfaces.pill.bottom = theme.palette.card;
-    theme.surfaces.pill.border_color = p_col.with_alpha(0.40);
+    theme.surfaces.pill.border_color = p_col.with_alpha(0.26);
     theme.surfaces.pill.border_width = 1.0;
 
     theme.surfaces.input.top = theme.palette.well;
     theme.surfaces.input.bottom = theme.palette.well;
-    theme.surfaces.input.border_color = p_col.with_alpha(0.48);
+    theme.surfaces.input.border_color = p_col.with_alpha(0.36);
     theme.surfaces.input.border_width = 1.0;
 
     theme.surfaces.tooltip.top = theme.palette.elevated;
@@ -1176,7 +1191,44 @@ mod tests {
                     mood.name,
                     mood.palette.primary_soft.contrast_ratio(bg)
                 );
+                assert!(
+                    mood.palette.ink_dim.contrast_ratio(bg) >= 3.5,
+                    "{} ink_dim contrast too low on {}: {:.2}",
+                    mood.name,
+                    bg.to_hex(),
+                    mood.palette.ink_dim.contrast_ratio(bg)
+                );
             }
+            assert!(
+                mood.palette
+                    .ink_on_primary
+                    .meets_wcag_aa(mood.palette.primary),
+                "{} ink_on_primary vs primary contrast {:.2}",
+                mood.name,
+                mood.palette
+                    .ink_on_primary
+                    .contrast_ratio(mood.palette.primary)
+            );
+            assert!(
+                mood.palette
+                    .ink_on_primary
+                    .meets_wcag_aa(mood.surfaces.button_primary.top),
+                "{} ink_on_primary vs button_primary.top contrast {:.2}",
+                mood.name,
+                mood.palette
+                    .ink_on_primary
+                    .contrast_ratio(mood.surfaces.button_primary.top)
+            );
+            assert!(
+                mood.palette
+                    .ink_on_primary
+                    .meets_wcag_aa(mood.surfaces.button_primary.bottom),
+                "{} ink_on_primary vs button_primary.bottom contrast {:.2}",
+                mood.name,
+                mood.palette
+                    .ink_on_primary
+                    .contrast_ratio(mood.surfaces.button_primary.bottom)
+            );
             let json = serde_json::to_string(mood).expect("serialize jarvis mood");
             let parsed: Theme = serde_json::from_str(&json).expect("deserialize jarvis mood");
             assert_eq!(*mood, parsed);
@@ -1185,6 +1237,53 @@ mod tests {
         let mid = moods[0].lerp(&moods[1], 0.5);
         assert_ne!(mid.palette.primary, moods[0].palette.primary);
         assert_ne!(mid.palette.primary, moods[1].palette.primary);
+
+        let mid_oklch = moods[0].lerp_oklch(&moods[1], 0.5);
+        assert_ne!(mid_oklch.palette.primary, moods[0].palette.primary);
+        assert_ne!(mid_oklch.palette.primary, moods[1].palette.primary);
+    }
+
+    #[test]
+    fn all_eight_presets_readable_helpers_and_ink_dim() {
+        for preset in [
+            Theme::jarvis_overdrive(),
+            Theme::jarvis_calm(),
+            Theme::jarvis_ai_active(),
+            Theme::jarvis_elevated(),
+            Theme::velvet_dark(),
+            Theme::daylight_paper(),
+            Theme::obsidian_studio(),
+            Theme::high_contrast(),
+        ] {
+            let min_ratio = if preset.scheme.is_high_contrast() {
+                7.0
+            } else {
+                4.5
+            };
+            for bg in [
+                preset.palette.canvas,
+                preset.palette.well,
+                preset.palette.pane,
+                preset.palette.card,
+                preset.palette.elevated,
+            ] {
+                assert!(
+                    preset.readable_muted(bg).contrast_ratio(bg) >= min_ratio,
+                    "{} readable_muted below {min_ratio} on {}",
+                    preset.name,
+                    bg.to_hex()
+                );
+                assert!(
+                    preset
+                        .readable_accent(preset.palette.primary, bg)
+                        .contrast_ratio(bg)
+                        >= min_ratio,
+                    "{} readable_accent below {min_ratio} on {}",
+                    preset.name,
+                    bg.to_hex()
+                );
+            }
+        }
     }
 
     #[test]

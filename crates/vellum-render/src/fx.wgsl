@@ -1,17 +1,23 @@
-// Vellum Spatial Depth — 12-Mode Procedural GPU Effects Shader
+// Vellum Spatial Depth — 18-Mode Procedural GPU Effects Shader
 // Modes (params.x):
 //   0 = Ambient Light Bleed Pool (radial colored velvet spill)
 //   1 = Shimmering Particle Spoiler Veil (2-layer jitter particles + dissolve)
-//   2 = 270-degree Radial Arc Gauge (rounded caps + soft ambient glow)
+//   2 = 270-degree Radial Arc Gauge (rounded caps + soft ambient glow + light/dark track polarity)
 //   3 = Expanding Ripple Ring
 //   4 = Candlelit Embers (discrete dust-mote sprite)
 //   5 = Rotating Dual-Ring Luminous Orb
 //   6 = Raytraced 3D Metallic Embossed Coin (Heads sun crest / Tails crescent moon + reeded edge)
 //   7 = Raymarched 3D Sculpted Die (d6 w/ carved pips & faceted crystal polyhedron)
 //   8 = Theatrical Spotlight & Impact Starburst Flare
-//   9 = 360-degree Circular Progress Ring (12 o'clock clockwise + optional thumb dot)
+//   9 = 360-degree Circular Progress Ring (12 o'clock clockwise + optional thumb dot + polarity)
 //  10 = Anti-Aliased Analytical Vector Capsule / Line Segment (gradient-capable)
 //  11 = Anti-Aliased Analytical Sloped Area Trapezoid (chart fill gradient)
+//  12 = Analytical 45-degree Chamfered / Beveled HUD Rect SDF (vertical shade + top bevel sheen)
+//  13 = Single-Quad Tactical HUD Grid + Radial Optical Vignette + Scanline Sweep
+//  14 = Analytical Technical Partial Circular Arc Ring
+//  15 = Live Rotating Radar Sweep Cone + Concentric Range Rings + Crosshairs
+//  16 = Volumetric Atmospheric Depth Backdrop (dual drifting light lobes + vignette + IGN dither)
+//  17 = Interactive Pointer-Reactive Surface Spotlight (rounded or chamfered specular border & wash)
 
 struct Uniforms {
     viewport: vec2<f32>,
@@ -75,6 +81,32 @@ fn hash21(p_in: vec2<f32>) -> f32 {
     var p = fract(p_in * vec2<f32>(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
+}
+
+// Deterministic Mali-safe Interleaved Gradient Noise (triangular [-1, 1], zero arrays).
+fn ign_dither(pos: vec2<f32>) -> f32 {
+    let n1 = fract(52.9829189 * fract(dot(pos, vec2<f32>(0.06711056, 0.00583715))));
+    let n2 = fract(52.9829189 * fract(dot(pos + vec2<f32>(1.0, 1.0), vec2<f32>(0.06711056, 0.00583715))));
+    return n1 - n2;
+}
+
+fn dither_linear(rgb: vec3<f32>, pos: vec2<f32>) -> vec3<f32> {
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let step_lin = max(0.0003, sqrt(max(luma, 0.0)) * 0.0038);
+    return max(rgb + vec3<f32>(ign_dither(pos) * step_lin), vec3<f32>(0.0));
+}
+
+fn sd_chamfer_box(p: vec2<f32>, half_sz: vec2<f32>, c_in: f32, mask: i32) -> f32 {
+    let c = clamp(c_in, 0.0, min(half_sz.x, half_sz.y));
+    let q = abs(p) - half_sz;
+    var d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+    let k_diag = 0.70710678;
+    let cut_lim = half_sz.x + half_sz.y - c;
+    if ((mask & 1) != 0) { d = max(d, ((-p.x - p.y) - cut_lim) * k_diag); }
+    if ((mask & 2) != 0) { d = max(d, (( p.x - p.y) - cut_lim) * k_diag); }
+    if ((mask & 4) != 0) { d = max(d, (( p.x + p.y) - cut_lim) * k_diag); }
+    if ((mask & 8) != 0) { d = max(d, ((-p.x + p.y) - cut_lim) * k_diag); }
+    return d;
 }
 
 fn sd_round_rect(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
@@ -300,8 +332,15 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let start_cap = length(p - vec2<f32>(cos(2.3561945), sin(2.3561945)) * r_mid) - thick * 0.5;
         let end_cap = length(p - vec2<f32>(cos(0.7853982), sin(0.7853982)) * r_mid) - thick * 0.5;
         let d_track = select(min(start_cap, end_cap), ring_d, in_span >= 0.0 && in_span <= 1.0);
-        let track_a = (1.0 - smoothstep(-aa, aa, d_track)) * 0.14;
-        let track_rgb = vec3<f32>(0.90, 0.86, 0.98) * track_a;
+        let is_light = in.params.w > 0.5;
+        let track_base_a = select(0.16, 0.18, is_light);
+        let track_col = select(
+            mix(vec3<f32>(0.88, 0.86, 0.94), in.color_a.rgb, 0.14),
+            vec3<f32>(0.10, 0.09, 0.13),
+            is_light,
+        );
+        let track_a = (1.0 - smoothstep(-aa, aa, d_track)) * track_base_a;
+        let track_rgb = track_col * track_a;
 
         // Active fill arc with rounded endcaps + soft warm ambient glow (clean premultiplied over)
         let fill_end_ang = 2.3561945 + span * pct;
@@ -633,10 +672,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     if (kind == 9) {
         // kind == 9: 360-degree Circular Progress Ring (12 o'clock clockwise)
-        // params.y = pct (0..1), params.z = thickness px, params.w = optional handle dot radius px (0 = none)
+        // params.y = pct (0..1), params.z = thickness px, params.w = handle_r px (>=0 dark, <-0.5 encodes -(handle_r + 1) light)
         let pct = clamp(in.params.y, 0.0, 1.0);
         let thick = max(in.params.z, 2.0);
-        let handle_r = max(in.params.w, 0.0);
+        let is_light = in.params.w < -0.5;
+        let handle_r = select(max(in.params.w, 0.0), max(abs(in.params.w) - 1.0, 0.0), is_light);
         let dim = min(in.rect.z, in.rect.w);
         let pad = min(5.0 * u.scale, max(dim * 0.12, 1.0));
         let r_mid = max(dim * 0.5 - thick * 0.5 - pad, 1.0);
@@ -645,8 +685,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let aa = 1.0;
 
         let ring_d = abs(dist - r_mid) - thick * 0.5;
-        let track_a = (1.0 - smoothstep(-aa, aa, ring_d)) * 0.16;
-        let track_rgb = vec3<f32>(0.90, 0.86, 0.98) * track_a;
+        let track_base_a = select(0.16, 0.18, is_light);
+        let track_col = select(
+            mix(vec3<f32>(0.88, 0.86, 0.94), in.color_a.rgb, 0.14),
+            vec3<f32>(0.10, 0.09, 0.13),
+            is_light,
+        );
+        let track_a = (1.0 - smoothstep(-aa, aa, ring_d)) * track_base_a;
+        let track_rgb = track_col * track_a;
 
         // Clockwise angle starting at 12 o'clock (0, -1) -> 0.0, 3 o'clock (1, 0) -> 0.25, etc.
         var a = atan2(p.x, -p.y);
@@ -749,30 +795,30 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let bw = max(in.params.z, 0.0);
         let mask = i32(round(in.params.w));
 
-        let q = abs(p) - half_sz;
-        var d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
-        let k_diag = 0.70710678;
-        let cut_lim = half_sz.x + half_sz.y - c;
-        if ((mask & 1) != 0) { d = max(d, ((-p.x - p.y) - cut_lim) * k_diag); }
-        if ((mask & 2) != 0) { d = max(d, (( p.x - p.y) - cut_lim) * k_diag); }
-        if ((mask & 4) != 0) { d = max(d, (( p.x + p.y) - cut_lim) * k_diag); }
-        if ((mask & 8) != 0) { d = max(d, ((-p.x + p.y) - cut_lim) * k_diag); }
+        let d = sd_chamfer_box(p, half_sz, c, mask);
 
         let aa = 0.75;
         let fill_cov = 1.0 - smoothstep(-aa, aa, d);
         let inner_cov = 1.0 - smoothstep(-aa, aa, d + bw);
         let border_cov = max(fill_cov - inner_cov, 0.0) * select(0.0, 1.0, bw > 0.05);
 
+        let shade = mix(1.045, 0.945, clamp(in.uv.y, 0.0, 1.0));
         let bg_a = fill_cov * clamp(in.color_a.a, 0.0, 1.0);
-        let glow_band = exp(-max(-d, 0.0) / max(16.0 * u.scale, 1.0)) * 0.09 * fill_cov * clamp(in.color_b.a, 0.0, 1.0);
+        let bg_rgb = in.color_a.rgb * shade * bg_a;
+        let top_px = in.uv.y * size.y;
+        let top_bevel = exp(-max(top_px, 0.0) * 0.85) * fill_cov * 0.075 * clamp(in.color_b.a, 0.0, 1.0);
+        let glow_band = exp(-max(-d, 0.0) / max(16.0 * u.scale, 1.0)) * 0.075 * fill_cov * clamp(in.color_b.a, 0.0, 1.0);
         let brd_a = border_cov * clamp(in.color_b.a, 0.0, 1.0);
 
-        var out_rgb = in.color_a.rgb * bg_a * (1.0 - glow_band) + in.color_b.rgb * glow_band;
+        let bevel_rgb = mix(in.color_b.rgb, vec3<f32>(1.0, 0.98, 0.96), 0.35);
+        var out_rgb = bg_rgb * (1.0 - glow_band) + in.color_b.rgb * glow_band;
         var out_a = clamp(bg_a * (1.0 - glow_band) + glow_band, 0.0, 1.0);
+        out_rgb = bevel_rgb * top_bevel + out_rgb * (1.0 - top_bevel);
+        out_a = top_bevel + out_a * (1.0 - top_bevel);
         out_rgb = in.color_b.rgb * brd_a + out_rgb * (1.0 - brd_a);
         out_a = brd_a + out_a * (1.0 - brd_a);
         if (out_a < 0.001) { return vec4<f32>(0.0); }
-        return vec4<f32>(out_rgb, min(out_a, 1.0));
+        return vec4<f32>(dither_linear(out_rgb, in.pos.xy), min(out_a, 1.0));
     }
 
     if (kind == 13) {
@@ -787,8 +833,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let gy = abs(fract(local.y / spacing + 0.5) - 0.5) * spacing;
         let line_x = 1.0 - smoothstep(0.45, 1.15, gx);
         let line_y = 1.0 - smoothstep(0.45, 1.15, gy);
-        let grid_a = max(line_x, line_y) * 0.065 * clamp(in.color_a.a, 0.0, 1.0);
-        let cross_a = (1.0 - smoothstep(0.9, 2.2, length(vec2<f32>(gx, gy)))) * 0.13 * clamp(in.color_b.a, 0.0, 1.0);
+        let vig_d = length((in.uv - vec2<f32>(0.5, 0.44)) * vec2<f32>(1.18, 1.28));
+        let grid_vig = mix(0.24, 1.0, exp(-vig_d * vig_d * 1.4));
+        let grid_a = max(line_x, line_y) * 0.062 * grid_vig * clamp(in.color_a.a, 0.0, 1.0);
+        let cross_a = (1.0 - smoothstep(0.9, 2.2, length(vec2<f32>(gx, gy)))) * 0.125 * grid_vig * clamp(in.color_b.a, 0.0, 1.0);
 
         let d_center = length((in.uv - vec2<f32>(0.5, 0.36)) * vec2<f32>(1.15, 1.45));
         let d_top = length((in.uv - vec2<f32>(0.5, 0.0)) * vec2<f32>(1.45, 2.25));
@@ -801,7 +849,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let rgb = in.color_a.rgb * (grid_a + glow_a) + in.color_b.rgb * (cross_a + scan_a);
         let out_a = clamp(grid_a + glow_a + cross_a + scan_a, 0.0, 1.0);
         if (out_a < 0.001) { return vec4<f32>(0.0); }
-        return vec4<f32>(rgb, out_a);
+        return vec4<f32>(dither_linear(rgb, in.pos.xy), out_a);
     }
 
     if (kind == 14) {
@@ -840,38 +888,101 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col.rgb * out_a, out_a);
     }
 
-    // kind == 15: Live Rotating Radar Sweep Cone + Concentric Range Rings + Crosshairs
-    // params.y = sweep_angle_rad, params.z = trail_width_rad, params.w = concentric ring_count
-    let sweep_ang = in.params.y;
-    let trail_rad = clamp(in.params.z, 0.15, 3.14);
-    let ring_count = max(round(in.params.w), 1.0);
-    let p = in.world_pos - (in.rect.xy + in.rect.zw * 0.5);
-    let rad = max(min(in.rect.z, in.rect.w) * 0.5 - 2.0 * u.scale, 1.0);
-    let dist = length(p);
-    let disc = 1.0 - smoothstep(-0.85, 0.85, dist - rad);
-    if (disc < 0.001) { return vec4<f32>(0.0); }
+    if (kind == 15) {
+        // kind == 15: Live Rotating Radar Sweep Cone + Concentric Range Rings + Crosshairs
+        // params.y = sweep_angle_rad, params.z = trail_width_rad, params.w = concentric ring_count
+        let sweep_ang = in.params.y;
+        let trail_rad = clamp(in.params.z, 0.15, 3.14);
+        let ring_count = max(round(in.params.w), 1.0);
+        let p = in.world_pos - (in.rect.xy + in.rect.zw * 0.5);
+        let rad = max(min(in.rect.z, in.rect.w) * 0.5 - 2.0 * u.scale, 1.0);
+        let dist = length(p);
+        let disc = 1.0 - smoothstep(-0.85, 0.85, dist - rad);
+        if (disc < 0.001) { return vec4<f32>(0.0); }
 
-    let ring_step = rad / ring_count;
-    let ring_mod = abs(fract(dist / ring_step + 0.5) - 0.5) * ring_step;
-    let rings_a = (1.0 - smoothstep(0.45, 1.2, ring_mod)) * 0.22 * disc;
-    let outer_a = (1.0 - smoothstep(-0.85, 0.85, abs(dist - rad) - 0.85 * u.scale)) * 0.65;
-    let cross_a = max(1.0 - smoothstep(0.4, 1.1, abs(p.x)), 1.0 - smoothstep(0.4, 1.1, abs(p.y))) * 0.14 * disc;
+        let ring_step = rad / ring_count;
+        let ring_mod = abs(fract(dist / ring_step + 0.5) - 0.5) * ring_step;
+        let rings_a = (1.0 - smoothstep(0.45, 1.2, ring_mod)) * 0.22 * disc;
+        let outer_a = (1.0 - smoothstep(-0.85, 0.85, abs(dist - rad) - 0.85 * u.scale)) * 0.65;
+        let cross_a = max(1.0 - smoothstep(0.4, 1.1, abs(p.x)), 1.0 - smoothstep(0.4, 1.1, abs(p.y))) * 0.14 * disc;
 
-    let ang = atan2(p.y, p.x);
-    var behind = sweep_ang - ang;
-    behind = behind - floor(behind / 6.2831853) * 6.2831853;
-    let trail_t = clamp(1.0 - behind / trail_rad, 0.0, 1.0);
-    let wedge_a = pow(trail_t, 2.1) * 0.30 * select(0.0, 1.0, behind <= trail_rad) * disc;
+        let ang = atan2(p.y, p.x);
+        var behind = sweep_ang - ang;
+        behind = behind - floor(behind / 6.2831853) * 6.2831853;
+        let trail_t = clamp(1.0 - behind / trail_rad, 0.0, 1.0);
+        let wedge_a = pow(trail_t, 2.1) * 0.30 * select(0.0, 1.0, behind <= trail_rad) * disc;
 
-    let ray_dir = vec2<f32>(cos(sweep_ang), sin(sweep_ang));
-    let ray_proj = dot(p, ray_dir);
-    let ray_perp = abs(p.x * (-ray_dir.y) + p.y * ray_dir.x);
-    let ray_a = (1.0 - smoothstep(0.55, 1.55, ray_perp)) * select(0.0, 1.0, ray_proj >= 0.0 && ray_proj <= rad) * 0.92;
+        let ray_dir = vec2<f32>(cos(sweep_ang), sin(sweep_ang));
+        let ray_proj = dot(p, ray_dir);
+        let ray_perp = abs(p.x * (-ray_dir.y) + p.y * ray_dir.x);
+        let ray_a = (1.0 - smoothstep(0.55, 1.55, ray_perp)) * select(0.0, 1.0, ray_proj >= 0.0 && ray_proj <= rad) * 0.92;
 
-    let base_a = clamp((rings_a + outer_a + cross_a + wedge_a) * clamp(in.color_a.a, 0.0, 1.0), 0.0, 1.0);
-    let beam_a = clamp(ray_a * clamp(in.color_b.a, 0.0, 1.0), 0.0, 1.0);
-    let out_rgb = in.color_b.rgb * beam_a + in.color_a.rgb * base_a * (1.0 - beam_a);
-    let out_a = clamp(beam_a + base_a * (1.0 - beam_a), 0.0, 1.0);
+        let base_a = clamp((rings_a + outer_a + cross_a + wedge_a) * clamp(in.color_a.a, 0.0, 1.0), 0.0, 1.0);
+        let beam_a = clamp(ray_a * clamp(in.color_b.a, 0.0, 1.0), 0.0, 1.0);
+        let out_rgb = in.color_b.rgb * beam_a + in.color_a.rgb * base_a * (1.0 - beam_a);
+        let out_a = clamp(beam_a + base_a * (1.0 - beam_a), 0.0, 1.0);
+        if (out_a < 0.001) { return vec4<f32>(0.0); }
+        return vec4<f32>(dither_linear(out_rgb, in.pos.xy), out_a);
+    }
+
+    if (kind == 16) {
+        // kind == 16: Volumetric Atmospheric Depth Backdrop
+        // params.y = drift_speed (0 = static 0-FPS idle), params.z = intensity (0..1), params.w = vignette (0..1)
+        let speed = max(in.params.y, 0.0);
+        let intensity = clamp(in.params.z, 0.0, 1.5);
+        let vig_strength = clamp(in.params.w, 0.0, 1.0);
+        let phase = t * speed;
+        let drift_a = vec2<f32>(sin(phase * 0.23) * 0.08, cos(phase * 0.17) * 0.06);
+        let drift_b = vec2<f32>(cos(phase * 0.19) * 0.09, sin(phase * 0.14) * 0.07);
+
+        let c_a = vec2<f32>(0.22, 0.18) + drift_a;
+        let c_b = vec2<f32>(0.80, 0.78) + drift_b;
+        let d_a = length((in.uv - c_a) * vec2<f32>(1.15, 1.45));
+        let d_b = length((in.uv - c_b) * vec2<f32>(1.20, 1.40));
+        let lobe_a = exp(-d_a * d_a * 2.5) * clamp(in.color_a.a, 0.0, 1.0) * intensity;
+        let lobe_b = exp(-d_b * d_b * 2.8) * clamp(in.color_b.a, 0.0, 1.0) * intensity;
+        let glow_rgb = in.color_a.rgb * lobe_a + in.color_b.rgb * lobe_b;
+        let glow_a = clamp(lobe_a + lobe_b * (1.0 - lobe_a), 0.0, 1.0);
+
+        // Optical edge vignette darkened softly toward corners (zero arrays).
+        let vp = (in.uv - vec2<f32>(0.5, 0.46)) * vec2<f32>(1.55, 1.50);
+        let vig_a = smoothstep(0.45, 1.45, dot(vp, vp)) * vig_strength;
+        let out_rgb = glow_rgb;
+        let out_a = clamp(glow_a + vig_a * (1.0 - glow_a), 0.0, 1.0);
+        if (out_a < 0.001) { return vec4<f32>(0.0); }
+        return vec4<f32>(dither_linear(out_rgb, in.pos.xy), out_a);
+    }
+
+    // kind == 17: Interactive Pointer-Reactive Surface Spotlight
+    // params.y = pointer_u, params.z = pointer_v, params.w = >=0 rounded radius px, <0 diagonal chamfer px
+    let size = in.rect.zw;
+    let half_sz = size * 0.5;
+    let p = in.uv * size - half_sz;
+    let corner_p = in.params.w;
+    var d = 0.0;
+    if (corner_p < 0.0) {
+        d = sd_chamfer_box(p, half_sz, abs(corner_p), 5);
+    } else {
+        d = sd_round_rect(p, half_sz, corner_p);
+    }
+    let aa = 0.85;
+    let fill_cov = 1.0 - smoothstep(-aa, aa, d);
+    if (fill_cov < 0.001) { return vec4<f32>(0.0); }
+
+    let ptr_local = (vec2<f32>(in.params.y, in.params.z) - 0.5) * size;
+    let dist_ptr = length(p - ptr_local);
+    let spot_rad = clamp(min(size.x, size.y) * 0.85, 110.0 * u.scale, 280.0 * u.scale);
+    if (dist_ptr >= spot_rad * 1.15) { return vec4<f32>(0.0); }
+
+    let falloff = pow(clamp(1.0 - dist_ptr / spot_rad, 0.0, 1.0), 2.1);
+    let border_w = max(1.25 * u.scale, 1.0);
+    let inner_cov = 1.0 - smoothstep(-aa, aa, d + border_w);
+    let border_cov = max(fill_cov - inner_cov, 0.0);
+
+    let wash_a = fill_cov * falloff * clamp(in.color_a.a, 0.0, 1.0);
+    let edge_a = border_cov * pow(clamp(1.0 - dist_ptr / (spot_rad * 0.92), 0.0, 1.0), 1.55) * clamp(in.color_b.a, 0.0, 1.0);
+    let out_rgb = in.color_b.rgb * edge_a + in.color_a.rgb * wash_a * (1.0 - edge_a);
+    let out_a = clamp(edge_a + wash_a * (1.0 - edge_a), 0.0, 1.0);
     if (out_a < 0.001) { return vec4<f32>(0.0); }
-    return vec4<f32>(out_rgb, out_a);
+    return vec4<f32>(dither_linear(out_rgb, in.pos.xy), out_a);
 }

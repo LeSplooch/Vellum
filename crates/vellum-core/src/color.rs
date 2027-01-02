@@ -437,6 +437,218 @@ impl Color {
         Self::from_hsl(h, s, (l - amount).clamp(0.0, 1.0), self.a)
     }
 
+    fn linear_rgb_to_oklab(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+        let l = 0.412_221_47 * r + 0.536_332_54 * g + 0.051_445_99 * b;
+        let m = 0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b;
+        let s = 0.088_302_46 * r + 0.281_718_84 * g + 0.629_978_7 * b;
+
+        let l_ = l.cbrt();
+        let m_ = m.cbrt();
+        let s_ = s.cbrt();
+
+        (
+            0.210_454_26 * l_ + 0.793_617_8 * m_ - 0.004_072_047 * s_,
+            1.977_998_5 * l_ - 2.428_592_2 * m_ + 0.450_593_7 * s_,
+            0.025_904_037 * l_ + 0.782_771_77 * m_ - 0.808_675_77 * s_,
+        )
+    }
+
+    fn oklab_to_linear_rgb(l: f32, a: f32, b: f32) -> [f32; 3] {
+        let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+        let m_ = l - 0.105_561_35 * a - 0.063_854_17 * b;
+        let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+
+        let l3 = l_ * l_ * l_;
+        let m3 = m_ * m_ * m_;
+        let s3 = s_ * s_ * s_;
+
+        [
+            4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_93 * s3,
+            -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_4 * s3,
+            -0.004_196_086 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3,
+        ]
+    }
+
+    /// Converts sRGB color into perceptual OKLCH `(L in [0, 1], C >= 0, H_deg in [0, 360))`.
+    pub fn to_oklch(self) -> (f32, f32, f32) {
+        let [r, g, b, _] = self.to_linear();
+        let (l, a, b_lab) = Self::linear_rgb_to_oklab(r, g, b);
+        let c = (a * a + b_lab * b_lab).sqrt();
+        let h = if c < 1e-6 {
+            0.0
+        } else {
+            b_lab.atan2(a).to_degrees().rem_euclid(360.0)
+        };
+        (l.clamp(0.0, 1.0), c, h)
+    }
+
+    /// Constructs a color from perceptual OKLCH `(l, c, h_deg, a)` with binary-search chroma
+    /// gamut mapping so out-of-gamut colors stay accurate in hue and lightness.
+    pub fn from_oklch(l: f32, c: f32, h_deg: f32, a: f32) -> Self {
+        let l = l.clamp(0.0, 1.0);
+        let c = c.max(0.0);
+        let alpha = a.clamp(0.0, 1.0);
+        if l <= 1e-5 {
+            return Self::rgba(0.0, 0.0, 0.0, alpha);
+        }
+        if l >= 1.0 - 1e-5 {
+            return Self::rgba(1.0, 1.0, 1.0, alpha);
+        }
+        let h_rad = h_deg.rem_euclid(360.0).to_radians();
+        let (sin_h, cos_h) = h_rad.sin_cos();
+
+        let in_gamut = |lin: [f32; 3]| -> bool {
+            lin[0] >= -1e-4
+                && lin[0] <= 1.0 + 1e-4
+                && lin[1] >= -1e-4
+                && lin[1] <= 1.0 + 1e-4
+                && lin[2] >= -1e-4
+                && lin[2] <= 1.0 + 1e-4
+        };
+
+        let raw = Self::oklab_to_linear_rgb(l, c * cos_h, c * sin_h);
+        if in_gamut(raw) {
+            return Self::from_linear([
+                raw[0].clamp(0.0, 1.0),
+                raw[1].clamp(0.0, 1.0),
+                raw[2].clamp(0.0, 1.0),
+                alpha,
+            ]);
+        }
+
+        let mut lo = 0.0f32;
+        let mut hi = c;
+        for _ in 0..16 {
+            let mid = 0.5 * (lo + hi);
+            let test = Self::oklab_to_linear_rgb(l, mid * cos_h, mid * sin_h);
+            if in_gamut(test) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let mapped = Self::oklab_to_linear_rgb(l, lo * cos_h, lo * sin_h);
+        Self::from_linear([
+            mapped[0].clamp(0.0, 1.0),
+            mapped[1].clamp(0.0, 1.0),
+            mapped[2].clamp(0.0, 1.0),
+            alpha,
+        ])
+    }
+
+    /// Perceptually uniform shortest-arc OKLCH interpolation between `self` and `other`.
+    pub fn lerp_oklch(self, other: Self, t: f32) -> Self {
+        if t <= 0.0 {
+            return self;
+        }
+        if t >= 1.0 {
+            return other;
+        }
+        let (l0, c0, h0) = self.to_oklch();
+        let (l1, c1, h1) = other.to_oklch();
+        let l = l0 + (l1 - l0) * t;
+        let c = c0 + (c1 - c0) * t;
+        let h = if c0 < 1e-4 {
+            h1
+        } else if c1 < 1e-4 {
+            h0
+        } else {
+            let mut dh = h1 - h0;
+            if dh > 180.0 {
+                dh -= 360.0;
+            } else if dh < -180.0 {
+                dh += 360.0;
+            }
+            (h0 + dh * t).rem_euclid(360.0)
+        };
+        let a = self.a + (other.a - self.a) * t;
+        Self::from_oklch(l, c, h, a)
+    }
+
+    /// Increases perceptual OKLCH lightness by `delta_l` while preserving hue and chroma.
+    pub fn lighten_oklch(self, delta_l: f32) -> Self {
+        let (l, c, h) = self.to_oklch();
+        Self::from_oklch((l + delta_l).clamp(0.0, 1.0), c, h, self.a)
+    }
+
+    /// Decreases perceptual OKLCH lightness by `delta_l` while preserving hue and chroma.
+    pub fn darken_oklch(self, delta_l: f32) -> Self {
+        let (l, c, h) = self.to_oklch();
+        Self::from_oklch((l - delta_l).clamp(0.0, 1.0), c, h, self.a)
+    }
+
+    /// Scales perceptual OKLCH chroma by `factor` (e.g. `0.5` halves saturation).
+    pub fn desaturate_oklch(self, factor: f32) -> Self {
+        let (l, c, h) = self.to_oklch();
+        Self::from_oklch(l, (c * factor.max(0.0)).max(0.0), h, self.a)
+    }
+
+    /// Composites `self` over an opaque `bg` in linear space, returning an opaque color suitable
+    /// for accurate WCAG contrast checks against translucent surfaces.
+    pub fn mix_opaque(self, bg: Self) -> Self {
+        let a = self.a.clamp(0.0, 1.0);
+        let [sr, sg, sb, _] = self.to_linear();
+        let [br, bg_g, bb, _] = bg.to_linear();
+        Self::from_linear([
+            sr * a + br * (1.0 - a),
+            sg * a + bg_g * (1.0 - a),
+            sb * a + bb * (1.0 - a),
+            1.0,
+        ])
+    }
+
+    /// Guarantees `result.contrast_ratio(bg) >= min_ratio` by binary-searching perceptual OKLCH
+    /// lightness while preserving hue and chroma as closely as sRGB allows.
+    pub fn ensure_contrast(self, bg: Self, min_ratio: f32) -> Self {
+        let bg_opaque = if bg.a < 0.999 {
+            bg.with_alpha(1.0)
+        } else {
+            bg
+        };
+        let target = min_ratio.clamp(1.0, 21.0);
+        if self.contrast_ratio(bg_opaque) >= target {
+            return self;
+        }
+        let (l0, c, h) = self.to_oklch();
+        let prefer_lighter = bg_opaque.relative_luminance() < 0.45;
+
+        let search = |go_lighter: bool| -> Option<Self> {
+            let extreme_l = if go_lighter { 1.0 } else { 0.0 };
+            let extreme_col = Self::from_oklch(extreme_l, c, h, self.a);
+            if extreme_col.contrast_ratio(bg_opaque) < target {
+                return None;
+            }
+            let mut lo = l0;
+            let mut hi = extreme_l;
+            let mut best = extreme_col;
+            for _ in 0..18 {
+                let mid = 0.5 * (lo + hi);
+                let cand = Self::from_oklch(mid, c, h, self.a);
+                if cand.contrast_ratio(bg_opaque) >= target {
+                    best = cand;
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            Some(best)
+        };
+
+        if let Some(col) = search(prefer_lighter) {
+            return col;
+        }
+        if let Some(col) = search(!prefer_lighter) {
+            return col;
+        }
+        let white = Self::WHITE.with_alpha(self.a);
+        let black = Self::BLACK.with_alpha(self.a);
+        if white.contrast_ratio(bg_opaque) >= black.contrast_ratio(bg_opaque) {
+            white
+        } else {
+            black
+        }
+    }
+
     /// Porter-Duff source-over composite of `self` over `backdrop` in sRGB space.
     pub fn composite_over(self, backdrop: Self) -> Self {
         let sa = self.a.clamp(0.0, 1.0);
@@ -577,5 +789,69 @@ mod tests {
         let json = serde_json::to_string(&ColorScheme::HighContrast).unwrap();
         let round: ColorScheme = serde_json::from_str(&json).unwrap();
         assert_eq!(round, ColorScheme::HighContrast);
+    }
+
+    #[test]
+    fn oklch_roundtrip_gamut_hue_lerp_and_contrast() {
+        for sample in [
+            Color::from_hex(0xFFD07D),
+            Color::from_hex(0xE0303C),
+            Color::from_hex(0x14C8E0),
+            Color::from_hex(0x9B4DFF),
+            Color::from_hex(0x2FD08C),
+            Color::from_hex(0xF07824),
+            Color::from_hex(0x1E1B24),
+            Color::from_hex(0xEFECE6),
+            Color::BLACK,
+            Color::WHITE,
+        ] {
+            let (l, c, h) = sample.to_oklch();
+            let back = Color::from_oklch(l, c, h, 0.8);
+            assert!(
+                (sample.r - back.r).abs() < 1.0 / 255.0 + 1e-3
+                    && (sample.g - back.g).abs() < 1.0 / 255.0 + 1e-3
+                    && (sample.b - back.b).abs() < 1.0 / 255.0 + 1e-3,
+                "OKLCH roundtrip mismatch for {}: {:?}",
+                sample.to_hex(),
+                back.to_hex()
+            );
+            assert!((back.a - 0.8).abs() < 1e-5);
+        }
+
+        // Out-of-gamut chroma clamps smoothly without NaN or channel overflow.
+        let clamped = Color::from_oklch(0.68, 0.45, 145.0, 1.0);
+        assert!(clamped.r.is_finite() && clamped.g.is_finite() && clamped.b.is_finite());
+        assert!((0.0..=1.0).contains(&clamped.r));
+        assert!((0.0..=1.0).contains(&clamped.g));
+        assert!((0.0..=1.0).contains(&clamped.b));
+
+        // Shortest-arc hue interpolation: 350 deg -> 10 deg crosses 0 deg (not 180 deg).
+        let a = Color::from_oklch(0.65, 0.16, 350.0, 1.0);
+        let b = Color::from_oklch(0.65, 0.16, 10.0, 1.0);
+        let (_, _, h_mid) = a.lerp_oklch(b, 0.5).to_oklch();
+        assert!(
+            !(20.0..=340.0).contains(&h_mid),
+            "expected hue near 0 deg, got {h_mid:.2}"
+        );
+
+        // mix_opaque composites translucent fill over opaque backdrop in linear space.
+        let blended = Color::from_hex_a(0xFFFFFF, 0.5).mix_opaque(Color::BLACK);
+        assert_eq!(blended.a, 1.0);
+        assert!(blended.relative_luminance() > 0.45 && blended.relative_luminance() < 0.55);
+
+        // ensure_contrast lifts dim text on dark surfaces and darkens bright accents on light surfaces.
+        let dark_bg = Color::from_hex(0x0B0709);
+        let dim_red = Color::from_hex(0x5C1A22).ensure_contrast(dark_bg, 4.5);
+        assert!(dim_red.contrast_ratio(dark_bg) >= 4.5);
+
+        let light_bg = Color::from_hex(0xF7F5F0);
+        let bright_gold = Color::from_hex(0xFFB22E).ensure_contrast(light_bg, 4.5);
+        assert!(bright_gold.contrast_ratio(light_bg) >= 4.5);
+
+        // Lighten / darken / desaturate helpers preserve directionality.
+        let base = Color::from_hex(0x14C8E0);
+        assert!(base.lighten_oklch(0.1).to_oklch().0 > base.to_oklch().0);
+        assert!(base.darken_oklch(0.1).to_oklch().0 < base.to_oklch().0);
+        assert!(base.desaturate_oklch(0.4).to_oklch().1 < base.to_oklch().1);
     }
 }

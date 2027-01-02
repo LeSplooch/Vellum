@@ -1142,7 +1142,14 @@ pub fn draw_radial_gauge_with_config(
         dl.ambient_pool(rect.inset(-5.0), glow.with_alpha(0.016), 0.15);
     }
 
-    dl.radial_gauge(rect, clamped, config.thickness, color_end, color_start);
+    dl.radial_gauge_with_polarity(
+        rect,
+        clamped,
+        config.thickness,
+        color_end,
+        color_start,
+        theme.scheme.is_light(),
+    );
 
     if config.show_percentage {
         let pct_lbl = format!("{}%", (clamped * 100.0).round() as u32);
@@ -1261,13 +1268,14 @@ pub fn draw_progress_ring_with_config(
     let color_end = config.accent_end.unwrap_or(default_end);
     let color_start = config.accent_start.unwrap_or(theme.palette.primary_deep);
 
-    dl.progress_ring_with_handle(
+    dl.progress_ring_with_polarity(
         rect,
         clamped,
         config.thickness,
         config.handle_radius,
         color_end,
         color_start,
+        theme.scheme.is_light(),
     );
 }
 

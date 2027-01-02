@@ -188,6 +188,77 @@ pub fn draw_divider(dl: &mut DrawList, theme: &Theme, rect: Rect, vertical: bool
     dl.rect(line_rect, color);
 }
 
+/// Draws a full-bleed single-quad volumetric atmospheric depth backdrop (FX Mode 16) scaled
+/// gently for light vs dark themes. Automatically stays static under `reduced_motion` and
+/// skips cleanly on `HighContrast` or when `ambient_effects` is disabled.
+pub fn draw_atmospheric_backdrop(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    time_secs: f32,
+    animate: bool,
+) {
+    let _ = time_secs;
+    if rect.is_empty() || theme.scheme.is_high_contrast() || !theme.ambient_effects {
+        return;
+    }
+    let drift = if animate && !theme.reduced_motion {
+        1.0
+    } else {
+        0.0
+    };
+    let (primary_a, secondary_a, intensity, vignette) = if theme.scheme.is_light() {
+        (0.075, 0.055, 0.45, 0.06)
+    } else {
+        (0.145, 0.105, 0.92, 0.34)
+    };
+    dl.volumetric_backdrop(
+        rect,
+        theme.palette.primary.with_alpha(primary_a),
+        theme.palette.secondary.with_alpha(secondary_a),
+        drift,
+        intensity,
+        vignette,
+    );
+}
+
+/// Draws a themed spatial panel layered with an interactive pointer-reactive specular
+/// spotlight and edge illumination (FX Mode 17).
+pub fn draw_interactive_surface(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    radii: impl Into<CornerRadii>,
+    pointer: vellum_core::Point,
+    elevation: Elevation,
+) {
+    let cr: CornerRadii = radii.into();
+    draw_panel_with_radii(dl, theme, rect, elevation, cr, None);
+    if theme.ambient_effects && !theme.scheme.is_high_contrast() {
+        let r = cr
+            .top_left
+            .max(cr.top_right)
+            .max(cr.bottom_right)
+            .max(cr.bottom_left)
+            .clamp(0.0, rect.w.min(rect.h) * 0.5);
+        dl.surface_spotlight(
+            rect,
+            pointer,
+            r,
+            theme.palette.primary_soft.with_alpha(if theme.scheme.is_light() {
+                0.065
+            } else {
+                0.09
+            }),
+            theme.palette.primary_soft.with_alpha(if theme.scheme.is_light() {
+                0.34
+            } else {
+                0.46
+            }),
+        );
+    }
+}
+
 /// Draws an accessible keyboard focus outline around `rect` using `theme.palette.focus_ring`.
 pub fn draw_focus_ring(
     dl: &mut DrawList,
@@ -233,6 +304,27 @@ pub fn draw_focus_ring(
     } else {
         2.0
     };
+    // Contrasting inner halo separates the focus stroke from both interior and adjacent surfaces.
+    let halo_col = if theme.scheme.is_light() {
+        theme.palette.card
+    } else {
+        theme.palette.canvas
+    };
+    let inner_halo_rect = rect.expand(1.0);
+    let inner_halo_radii = CornerRadii::new(
+        base.top_left + 1.0,
+        base.top_right + 1.0,
+        base.bottom_right + 1.0,
+        base.bottom_left + 1.0,
+    )
+    .clamped_to(inner_halo_rect.w, inner_halo_rect.h);
+    dl.rect_bordered(
+        inner_halo_rect,
+        inner_halo_radii,
+        halo_col.with_alpha(0.0),
+        1.0,
+        halo_col.with_alpha(0.88),
+    );
     // Match transparent fill RGB to ring_color RGB so SDF border blending has zero dark fringing.
     let clear_fill = ring_color.with_alpha(0.0);
     let (glow_color, glow_blur) = if theme.ambient_effects {

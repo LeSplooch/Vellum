@@ -45,13 +45,20 @@ pub fn render_showcase_frame(
     app.recovery_log_scroll_layout = None;
     app.ide_notes_scroll_layout = None;
 
-    // 0. Single-quad Space-JARVIS tactical grid + atmospheric radial core glow + scanline sweep
+    // 0. Volumetric atmospheric depth backdrop (FX Mode 16) + Space-JARVIS tactical grid (FX Mode 13)
+    draw_atmospheric_backdrop(
+        dl,
+        &theme,
+        Rect::new(0.0, 0.0, w, h),
+        app.elapsed_secs as f32,
+        animate,
+    );
     let grid_glow = if theme.scheme == ColorScheme::Light {
-        0.38
+        0.28
     } else if theme.ambient_effects {
-        0.95
+        0.72
     } else {
-        0.48
+        0.40
     };
     dl.hud_grid(
         Rect::new(0.0, 0.0, w, h),
@@ -93,4 +100,21 @@ pub fn render_showcase_frame(
 
     // 3. Floating Z3 overlays (mobile command drawer, holo telemetry popover, dropdown, modal, toast)
     draw_global_overlays(app, dl, text, atlas, icons, &theme);
+
+    // 4. Global Command Palette (Ctrl+K / Cmd+K) rendered strictly last above all overlays
+    if app.command_palette.open {
+        let vp = Rect::new(0.0, 0.0, w, h);
+        app.command_palette_layout = draw_command_palette(
+            dl,
+            text,
+            atlas,
+            icons,
+            &theme,
+            vp,
+            &app.command_palette_items,
+            &mut app.command_palette,
+            app.pointer,
+            0.016,
+        );
+    }
 }

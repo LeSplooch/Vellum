@@ -225,7 +225,7 @@ impl GalleryApp {
         single_input.focused = false;
 
         let multi_text =
-            "Analytical per-corner SDFs, 10-mode GPU FX,\nand O(visible) 10,000-row virtual lists.";
+            "Analytical per-corner SDFs, 18-mode GPU FX,\nand O(visible) 10,000-row virtual lists.";
         let mut multi_input = TextInputState::new("Multiline notes...")
             .with_value(multi_text)
             .with_submit_on_enter(false);
@@ -1518,7 +1518,8 @@ impl VellumApp for GalleryApp {
         let safe = ctx.safe_rect();
         self.hits.viewport = safe;
 
-        // Subtle ambient pools when enabled by the active theme (e.g. Velvet Dark)
+        // Volumetric atmospheric depth backdrop (FX Mode 16) + subtle ambient pools
+        draw_atmospheric_backdrop(ctx.draw, &active_theme, safe, ctx.time_s as f32, false);
         if active_theme.ambient_effects {
             ctx.draw.ambient_pool(
                 Rect::new(safe.x - 60.0, safe.y - 40.0, 420.0, 340.0),
@@ -2241,6 +2242,7 @@ impl VellumApp for StudioMixerApp {
         let (bands, master_l, master_r) = self.compute_meters_and_bands(ctx.time_s as f32);
         let theme = self.theme.clone();
         let safe = ctx.safe_rect();
+        draw_atmospheric_backdrop(ctx.draw, &theme, safe, ctx.time_s as f32, self.playing);
         let pad = theme.spacing.pane_padding;
         let gap = theme.spacing.pane_gap;
         let inner = safe.inset(pad);
@@ -2820,14 +2822,6 @@ impl ServiceStatus {
             Self::Healthy => 2,
         }
     }
-
-    fn color(self, theme: &Theme) -> Color {
-        match self {
-            Self::Healthy => theme.palette.success,
-            Self::Degraded => theme.palette.warning,
-            Self::Alert => theme.palette.danger,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -3212,6 +3206,7 @@ impl VellumApp for DashboardApp {
         let theme = self.theme.clone();
         let safe = ctx.safe_rect();
         self.hits.viewport = safe;
+        draw_atmospheric_backdrop(ctx.draw, &theme, safe, ctx.time_s as f32, false);
         let pad = 16.0;
         let gap = 14.0;
         let inner = safe.inset(pad);
@@ -3366,9 +3361,7 @@ impl VellumApp for DashboardApp {
         let g2_r = Rect::new(top_pair_x + g_sz + g_gap, g_y, g_sz, g_sz);
         let g3_r = Rect::new(l_in.x + (l_in.w - g_sz) * 0.5, g_y + g_sz + 18.0, g_sz, g_sz);
 
-        // On light themes (Daylight Paper), paint a crisp matching 270-degree warm stone track
-        // arc underneath each radial gauge so the unfilled portion reads clearly on parchment.
-        let light_track = theme.palette.well.darken(0.06);
+        // FX Mode 2 now handles light/dark track polarity natively inside the shader.
         let mk_cfg = |accent: Color| RadialGaugeConfig {
             thickness: 9.5,
             value_font_size: 24.0,
@@ -3382,9 +3375,6 @@ impl VellumApp for DashboardApp {
             (g2_r, tput_pct, "THROUGHPUT", theme.palette.secondary),
             (g3_r, sla_pct, "SLA UPTIME", theme.palette.success),
         ] {
-            if theme.scheme.is_light() {
-                ctx.draw.radial_gauge(gr, 1.0, 9.5, light_track, light_track);
-            }
             draw_radial_gauge_with_config(
                 ctx.draw,
                 ctx.text,
@@ -3553,6 +3543,7 @@ impl VellumApp for DashboardApp {
         let vis_out = &mut self.hits.visible_rows;
         let text = &mut *ctx.text;
         let atlas = &mut *ctx.atlas;
+        let icons = &*ctx.icons;
 
         draw_virtual_list(ctx.draw, &theme, table_vp, &mut self.vlist_state, |dl, vrow| {
             let Some(&data_idx) = filtered.get(vrow.index) else {
@@ -3627,17 +3618,23 @@ impl VellumApp for DashboardApp {
             let rps_s = format!("{}", item.rps);
             text.draw(dl, atlas, &rps_s, col_rects[4].x + 8.0, cy + (rh - ih) * 0.5, None, mono_spec);
 
-            // Col 5: Status badge
+            // Col 5: Status pill with semantic icon + label (non-color-only channel)
             let st_lbl = item.status.label();
-            let st_sz = measure_badge(text, &theme, st_lbl);
-            draw_badge(
+            let st_tone = match item.status {
+                ServiceStatus::Healthy => SeverityTone::Ok,
+                ServiceStatus::Degraded => SeverityTone::Warning,
+                ServiceStatus::Alert => SeverityTone::Critical,
+            };
+            let st_sz = measure_status_pill(text, &theme, st_lbl);
+            draw_status_pill(
                 dl,
                 text,
                 atlas,
+                icons,
                 &theme,
                 Point::new(col_rects[5].x + 8.0, cy + (rh - st_sz.height) * 0.5),
+                st_tone,
                 st_lbl,
-                Some(item.status.color(&theme)),
             );
         });
 

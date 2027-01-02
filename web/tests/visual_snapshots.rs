@@ -574,3 +574,67 @@ fn mobile_phone_viewports_layout_touch_fling_and_ime_work_cleanly() {
     );
     assert!(!app.has_focused_input(), "Enter must dismiss mobile IME focus");
 }
+
+#[test]
+fn command_palette_and_fx_modes_16_17_snapshots() {
+    let out = snapshot_dir();
+    let (mut harness, mut app) = init_harness(1440, 900);
+    render_and_optionally_save(&mut harness, &mut app, "00_cp_warmup", None);
+
+    // 1. Shader Mode 16 (Volumetric Depth Backdrop)
+    app.set_room(Room::Shaders, false);
+    app.shader_mode = ShaderMode::FxVolumetricBackdrop;
+    render_and_optionally_save(&mut harness, &mut app, "shader_volumetric_1440", out.as_ref());
+
+    // 2. Shader Mode 17 (Interactive Pointer Spotlight)
+    app.shader_mode = ShaderMode::FxSurfaceSpotlight;
+    app.pointer = Point::new(410.0, 480.0);
+    render_and_optionally_save(&mut harness, &mut app, "shader_spotlight_1440", out.as_ref());
+
+    // 3. Widgets Room with System States panel
+    app.set_room(Room::Widgets, false);
+    app.widget_tab_state.active_index = 0;
+    render_and_optionally_save(&mut harness, &mut app, "widgets_states_1440", out.as_ref());
+
+    // 4. Ctrl+K Command Palette open, snapshot, filter, and Enter execution
+    app.set_room(Room::Overview, false);
+    let theme = app.current_theme();
+    let ctrl_k = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::KeyDown {
+            key: Key::Character("k".into()),
+            mods: ctrl_k,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert!(app.command_palette.open, "Ctrl+K must open Command Palette");
+    render_and_optionally_save(&mut harness, &mut app, "command_palette_1440", out.as_ref());
+
+    // Typing "volumetric" filters down to FX Mode 16 and Enter switches straight to it.
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TextInput {
+            text: "volumetric".into(),
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert_eq!(app.command_palette.filtered_indices().len(), 1);
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::KeyDown {
+            key: Key::Named(NamedKey::Enter),
+            mods: Modifiers::NONE,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert!(!app.command_palette.open, "Enter must close Command Palette after dispatch");
+    assert_eq!(app.room, Room::Shaders);
+    assert_eq!(app.shader_mode, ShaderMode::FxVolumetricBackdrop);
+}

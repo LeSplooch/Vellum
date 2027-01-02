@@ -844,6 +844,17 @@ pub fn draw_toast(
     let radius = theme.radii.pill.min(h * 0.5).min(24.0);
     draw_surface_style(dl, &surf, rect, radius, false);
 
+    // Crisp semantic left accent bar on non-pill toasts (e.g. HUD / angular themes) paired with
+    // the 7px status dot; full-pill toasts keep pure curve symmetry around the centered dot.
+    if radius <= 12.0 {
+        let bar_h = (h - 14.0).max(6.0);
+        dl.rect_rounded(
+            Rect::new(rect.x + 4.0, rect.y + (h - bar_h) * 0.5, 3.0, bar_h),
+            1.5,
+            accent.mul_alpha(opacity * 0.90),
+        );
+    }
+
     // 7px semantic status indicator dot (matching Velvet parity spec).
     let dot_d = 7.0;
     dl.round_rect(

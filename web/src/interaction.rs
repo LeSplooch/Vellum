@@ -9,7 +9,8 @@ use vellum::prelude::*;
 use crate::layout::TOP_BAR_H;
 use crate::state::{
     ActiveRipple, HitId, HostCommand, MOTION_PRESETS, Room, ShaderMode, ShowcaseAppId,
-    ShowcaseWebApp, SliderDrag, TouchScrollTarget, hud_card_scroll_config, hud_page_scroll_config,
+    ShowcaseWebApp, SliderDrag, ThemePreset, TouchScrollTarget, hud_card_scroll_config,
+    hud_page_scroll_config,
 };
 
 fn decode_slider(id: &HitId) -> Option<SliderDrag> {
@@ -41,6 +42,8 @@ fn decode_slider(id: &HitId) -> Option<SliderDrag> {
         HitId::RegisterSlot(124) => Some(SliderDrag::FxArcSweep),
         HitId::RegisterSlot(125) => Some(SliderDrag::FxArcThick),
         HitId::RegisterSlot(126) => Some(SliderDrag::FxRadarTrail),
+        HitId::RegisterSlot(127) => Some(SliderDrag::FxBackdropIntensity),
+        HitId::RegisterSlot(128) => Some(SliderDrag::FxBackdropVignette),
         _ => None,
     }
 }
@@ -70,6 +73,8 @@ fn apply_slider_value(app: &mut ShowcaseWebApp, drag: SliderDrag, rect: Rect, x:
         SliderDrag::FxRadarTrail => {
             app.fx_radar_trail = 0.30 + frac * (std::f32::consts::PI - 0.30)
         }
+        SliderDrag::FxBackdropIntensity => app.fx_backdrop_intensity = frac * 1.4,
+        SliderDrag::FxBackdropVignette => app.fx_backdrop_vignette = frac * 0.85,
         SliderDrag::SpectrumGain => app.spectrum_gain = 0.15 + frac * 1.05,
         SliderDrag::SpectrumBpm => app.spectrum_bpm = (72.0 + frac * 102.0).round(),
         SliderDrag::ThemeLerpT => {
@@ -370,6 +375,37 @@ pub fn handle_ui_event(
     text: &mut TextEngine,
     theme: &Theme,
 ) -> (bool, CursorKind) {
+    // Global Ctrl+K / Cmd+K Command Palette toggle (always works even when a text field is focused)
+    if let UiEvent::KeyDown {
+        key: Key::Character(ref c),
+        mods,
+    } = event
+        && (mods.ctrl || mods.logo)
+        && (c == "k" || c == "K")
+    {
+        app.command_palette.toggle(&app.command_palette_items);
+        if app.command_palette.open {
+            app.unfocus_all_inputs();
+        }
+        return (true, CursorKind::Default);
+    }
+
+    // Intercept all pointer/keyboard/scroll events when Command Palette is open
+    if app.command_palette.open {
+        if let UiEvent::PointerMove { x, y } = event {
+            app.pointer = Point::new(x, y);
+        }
+        if let Some(chosen_idx) = handle_command_palette_event(
+            &event,
+            &app.command_palette_items,
+            &mut app.command_palette,
+            &app.command_palette_layout,
+        ) {
+            dispatch_command_palette_choice(app, chosen_idx);
+        }
+        return (true, CursorKind::Default);
+    }
+
     // 0. Unified single-finger touch router (direct-drag widgets vs scroll/fling/tap)
     match event {
         UiEvent::TouchStart { id, x, y } => {
@@ -1103,6 +1139,19 @@ fn dispatch_click(
         HitId::CycleHudMood | HitId::ReactorPulse => {
             app.set_theme_preset(app.active_preset.next_hud_mood());
         }
+        HitId::OpenCommandPalette => {
+            app.command_palette.toggle(&app.command_palette_items);
+            if app.command_palette.open {
+                app.unfocus_all_inputs();
+            }
+        }
+        HitId::RetryStateDemo => {
+            app.widgets_retry_count += 1;
+            app.push_toast(Toast::success(format!(
+                "Retry #{} succeeded — sync restored",
+                app.widgets_retry_count
+            )));
+        }
         HitId::TelemetryToggle => {
             app.telemetry_open = !app.telemetry_open;
             app.mobile_menu_open = false;
@@ -1604,5 +1653,55 @@ fn dispatch_click(
                 app.set_theme_preset(app.active_preset.next_hud_mood());
             }
         }
+    }
+}
+
+fn dispatch_command_palette_choice(app: &mut ShowcaseWebApp, idx: usize) {
+    let Some(id) = app.command_palette_items.get(idx).map(|i| i.id.clone()) else {
+        return;
+    };
+    if let Some(slug) = id.strip_prefix("room:") {
+        if let Some(room) = Room::from_hash(slug) {
+            app.set_room(room, true);
+        }
+    } else if let Some(name) = id.strip_prefix("theme:") {
+        for preset in ThemePreset::ALL {
+            if preset.fn_name() == name {
+                app.set_theme_preset(preset);
+                break;
+            }
+        }
+    } else if let Some(code) = id.strip_prefix("app:") {
+        for app_id in ShowcaseAppId::ALL {
+            if app_id.code() == code {
+                app.active_showcase_app = app_id;
+                app.set_room(Room::Apps, true);
+                break;
+            }
+        }
+    } else if id == "fx:16" {
+        app.shader_mode = ShaderMode::FxVolumetricBackdrop;
+        app.set_room(Room::Shaders, true);
+    } else if id == "fx:17" {
+        app.shader_mode = ShaderMode::FxSurfaceSpotlight;
+        app.set_room(Room::Shaders, true);
+    } else if id == "toggle:fx" {
+        app.continuous_fx = !app.continuous_fx;
+        app.push_toast(Toast::info(if app.continuous_fx {
+            "HUD FX ACTIVE — live orbital sweep & animations"
+        } else {
+            "0 FPS IDLE MODE — zero background GPU work"
+        }));
+    } else if id == "toggle:batch" {
+        app.batching_enabled = !app.batching_enabled;
+        app.push_toast(Toast::info(if app.batching_enabled {
+            "SpatialBatcher ENABLED"
+        } else {
+            "SpatialBatcher DISABLED — sequential GPU draws"
+        }));
+    } else if id == "copy:cargo" {
+        let snippet = "[dependencies]\nvellum = \"0.1\"\n\n# Or WASM-clean core stack:\n# vellum = { version = \"0.1\", default-features = false }";
+        app.pending_commands.push(HostCommand::CopyText(snippet.into()));
+        app.push_toast(Toast::success("Copied Vellum Cargo quickstart to clipboard"));
     }
 }

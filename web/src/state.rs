@@ -377,7 +377,7 @@ impl ThemePreset {
     }
 }
 
-/// Shader workbench mode covering all 5 `sdf.wgsl` modes and ALL 16 `fx.wgsl` modes (`0..=15`).
+/// Shader workbench mode covering all 5 `sdf.wgsl` modes and ALL 18 `fx.wgsl` modes (`0..=17`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShaderMode {
     SdfBox,
@@ -401,6 +401,8 @@ pub enum ShaderMode {
     FxHudGrid,
     FxArcRing,
     FxRadarSweep,
+    FxVolumetricBackdrop,
+    FxSurfaceSpotlight,
 }
 
 impl ShaderMode {
@@ -412,7 +414,7 @@ impl ShaderMode {
         Self::SdfCloud,
     ];
 
-    pub const FX_MODES: [Self; 16] = [
+    pub const FX_MODES: [Self; 18] = [
         Self::FxPool,
         Self::FxSpoiler,
         Self::FxGauge,
@@ -429,6 +431,8 @@ impl ShaderMode {
         Self::FxHudGrid,
         Self::FxArcRing,
         Self::FxRadarSweep,
+        Self::FxVolumetricBackdrop,
+        Self::FxSurfaceSpotlight,
     ];
 
     pub const fn short_name(self) -> &'static str {
@@ -454,6 +458,8 @@ impl ShaderMode {
             Self::FxHudGrid => "13 HUD GRID",
             Self::FxArcRing => "14 ARC RING",
             Self::FxRadarSweep => "15 RADAR",
+            Self::FxVolumetricBackdrop => "16 VOLUMETRIC",
+            Self::FxSurfaceSpotlight => "17 SPOTLIGHT",
         }
     }
 
@@ -491,6 +497,8 @@ impl ShaderMode {
             Self::FxHudGrid => "FX Mode 13 — Single-quad procedural tactical HUD grid (`hud_grid`) with intersection crosshairs, radial atmospheric core glow, and animated holographic scanline sweep.",
             Self::FxArcRing => "FX Mode 14 — Analytical partial orbital arc ring (`arc_ring`) with exact radial endcaps, angular color gradient, and subtle ambient glow for counter-rotating HUD reactors.",
             Self::FxRadarSweep => "FX Mode 15 — Live rotating radar sweep cone (`radar_sweep`) with concentric range rings, axis crosshairs, exponential angular trail decay, and sharp gold leading beam.",
+            Self::FxVolumetricBackdrop => "FX Mode 16 — Single-quad volumetric atmospheric depth backdrop (`volumetric_backdrop`) with dual drifting light lobes, optical lens vignette, IGN anti-banding dither, and static 0-FPS idle mode.",
+            Self::FxSurfaceSpotlight => "FX Mode 17 — Interactive pointer-reactive specular spotlight & edge illumination (`surface_spotlight`) for rounded and chamfered surfaces with CPU proximity culling.",
         }
     }
 
@@ -510,6 +518,7 @@ impl ShaderMode {
                 | Self::FxHudGrid
                 | Self::FxArcRing
                 | Self::FxRadarSweep
+                | Self::FxVolumetricBackdrop
         )
     }
 }
@@ -815,6 +824,8 @@ pub enum HitId {
     CopyIconEnum,
     JumpRoom(Room),
     ReactorPulse,
+    OpenCommandPalette,
+    RetryStateDemo,
 
     // Overview / 6 Live Interactive Apps
     SelectShowcaseApp(ShowcaseAppId),
@@ -947,6 +958,8 @@ pub enum SliderDrag {
     FxArcSweep,
     FxArcThick,
     FxRadarTrail,
+    FxBackdropIntensity,
+    FxBackdropVignette,
     SpectrumGain,
     SpectrumBpm,
     ThemeLerpT,
@@ -1129,6 +1142,8 @@ pub struct ShowcaseWebApp {
     pub fx_arc_thick: f32,
     pub fx_radar_rings: u8,
     pub fx_radar_trail: f32,
+    pub fx_backdrop_intensity: f32,
+    pub fx_backdrop_vignette: f32,
     pub fx_ripples: Vec<ActiveRipple>,
     pub fx_coin_flip: f32,
     pub fx_coin_tilt: f32,
@@ -1223,6 +1238,12 @@ pub struct ShowcaseWebApp {
     pub toast: Option<(Toast, f32)>,
     pub toast_duration: f32,
     pub toast_presence: AnimatedPresence,
+
+    // Global Command Palette (Ctrl+K / Cmd+K)
+    pub command_palette: CommandPaletteState,
+    pub command_palette_layout: CommandPaletteLayout,
+    pub command_palette_items: Vec<CommandPaletteItem>,
+    pub widgets_retry_count: u32,
 }
 
 pub const FEATURE_FLAG_NAMES: [&str; 10] = [
@@ -1541,6 +1562,8 @@ impl ShowcaseWebApp {
             fx_arc_thick: 7.5,
             fx_radar_rings: 4,
             fx_radar_trail: 1.22,
+            fx_backdrop_intensity: 0.92,
+            fx_backdrop_vignette: 0.34,
             fx_ripples: vec![ActiveRipple {
                 cx: 0.5,
                 cy: 0.5,
@@ -1658,9 +1681,80 @@ impl ShowcaseWebApp {
             toast: None,
             toast_duration: 3.4,
             toast_presence: AnimatedPresence::toast(false),
+
+            command_palette: CommandPaletteState::new(),
+            command_palette_layout: CommandPaletteLayout::default(),
+            command_palette_items: Self::build_command_palette_items(),
+            widgets_retry_count: 0,
         };
         app.rebuild_vlist_storage();
         app
+    }
+
+    fn build_command_palette_items() -> Vec<CommandPaletteItem> {
+        let mut items = Vec::with_capacity(28);
+        for (i, room) in Room::ALL.into_iter().enumerate() {
+            items.push(
+                CommandPaletteItem::new(
+                    format!("room:{}", room.hash_slug()),
+                    format!("Sector {} // {}", room.code(), room.label()),
+                    "NAV",
+                )
+                .with_icon(room.icon())
+                .with_shortcut(format!("{}", i + 1))
+                .with_keywords(room.hash_slug()),
+            );
+        }
+        for preset in ThemePreset::ALL {
+            items.push(
+                CommandPaletteItem::new(
+                    format!("theme:{}", preset.fn_name()),
+                    format!("Theme: {}", preset.full_label()),
+                    "MOOD",
+                )
+                .with_icon(CoreIcon::Sliders)
+                .with_keywords(preset.short_label()),
+            );
+        }
+        for app_id in ShowcaseAppId::ALL {
+            items.push(
+                CommandPaletteItem::new(
+                    format!("app:{}", app_id.code()),
+                    format!("Open Live App: {}", app_id.short_label()),
+                    "APP",
+                )
+                .with_icon(CoreIcon::Grid)
+                .with_keywords(app_id.full_title()),
+            );
+        }
+        items.push(
+            CommandPaletteItem::new("fx:16", "Shader Mode 16 // Volumetric Backdrop", "SHADER")
+                .with_icon(CoreIcon::Sun)
+                .with_keywords("atmosphere depth glow vignette"),
+        );
+        items.push(
+            CommandPaletteItem::new("fx:17", "Shader Mode 17 // Surface Spotlight", "SHADER")
+                .with_icon(CoreIcon::Sparkles)
+                .with_keywords("pointer specular highlight hover"),
+        );
+        items.push(
+            CommandPaletteItem::new("toggle:fx", "Toggle Live FX / 0-FPS Idle Mode", "ACTION")
+                .with_icon(CoreIcon::Play)
+                .with_shortcut("M")
+                .with_keywords("idle battery motion"),
+        );
+        items.push(
+            CommandPaletteItem::new("toggle:batch", "Toggle SpatialBatcher", "ACTION")
+                .with_icon(CoreIcon::Layers)
+                .with_shortcut("B")
+                .with_keywords("gpu runs performance"),
+        );
+        items.push(
+            CommandPaletteItem::new("copy:cargo", "Copy Vellum Cargo.toml Quickstart", "ACTION")
+                .with_icon(CoreIcon::Copy)
+                .with_keywords("install dependency rust"),
+        );
+        items
     }
 
     pub fn is_hud_animated(&self) -> bool {
@@ -2256,6 +2350,9 @@ impl ShowcaseWebApp {
         }
         if !self.toast_presence.should_render() {
             self.toast = None;
+        }
+        if self.command_palette.step(dt, reduced) {
+            animating = true;
         }
 
         animating

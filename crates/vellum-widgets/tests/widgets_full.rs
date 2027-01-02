@@ -1343,3 +1343,192 @@ fn color_picker_and_extended_hud_widgets_interact_and_render_cleanly() {
         "draw_hud_panel_end must patch chamfer_rect height to final_h"
     );
 }
+
+#[test]
+fn formidable_primitives_states_typography_and_command_palette() {
+    use vellum_widgets::{
+        CommandPaletteItem, CommandPaletteState, EmptyStateConfig, ErrorStateConfig,
+        FreshnessState, PROSE_MAX_MEASURE_DP, draw_atmospheric_backdrop, draw_command_palette,
+        draw_empty_state, draw_error_state, draw_freshness_badge, draw_hud_spotlight,
+        draw_interactive_surface, draw_prose, draw_skeleton_lines, handle_command_palette_event,
+        style_display, style_overline,
+    };
+
+    let mut renderer = Renderer::new_headless(1024).expect("headless renderer");
+    let mut atlas = TextureAtlas::new(1024, 1024);
+    let mut text = test_text_engine();
+    let icons = IconRegistry::new();
+    let theme = Theme::jarvis_overdrive();
+    let mut dl = DrawList::new(1280.0, 800.0, 1.0);
+    let vp = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+    // Atmospheric backdrop (Mode 16) + interactive surface + HUD spotlight (Mode 17)
+    draw_atmospheric_backdrop(&mut dl, &theme, vp, 1.2, true);
+    assert!(dl.fx_cmds.iter().any(|inst| (inst.params[0] - 16.0).abs() < 0.1));
+
+    let card_r = Rect::new(24.0, 24.0, 360.0, 180.0);
+    draw_interactive_surface(&mut dl, &theme, card_r, 12.0, Point::new(160.0, 90.0), Elevation::Z2Card);
+    draw_hud_spotlight(&mut dl, &theme, Rect::new(400.0, 24.0, 320.0, 180.0), 12.0, Point::new(500.0, 90.0));
+    assert!(
+        dl.fx_cmds
+            .iter()
+            .filter(|inst| (inst.params[0] - 17.0).abs() < 0.1)
+            .count()
+            == 2
+    );
+
+    // High Contrast disables decorative Mode 16 backdrop cleanly.
+    let mut hc_dl = DrawList::new(800.0, 600.0, 1.0);
+    draw_atmospheric_backdrop(&mut hc_dl, &Theme::high_contrast(), Rect::new(0.0, 0.0, 800.0, 600.0), 0.0, false);
+    assert!(hc_dl.fx_cmds.is_empty());
+
+    // Typography measure clamping & semantic constructors
+    assert!(style_display(&theme, None).size > style_overline(&theme, None).size);
+    let prose_h = draw_prose(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &theme,
+        Rect::new(24.0, 220.0, 1100.0, 120.0),
+        "A long paragraph clamped to a comfortable reading measure across wide desktop viewports so the reader's eye tracks effortlessly from line end back to line start.",
+        None,
+    );
+    assert!(prose_h > 20.0 && PROSE_MAX_MEASURE_DP <= 680.0);
+
+    // States: empty, error, skeleton, cadence-aware freshness badge
+    let empty_btn = draw_empty_state(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        Rect::new(24.0, 360.0, 340.0, 210.0),
+        &EmptyStateConfig::new(CoreIcon::Search, "No results", "Try another query.")
+            .with_action("Reset"),
+        true,
+    );
+    assert!(!empty_btn.is_empty());
+
+    let retry_btn = draw_error_state(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        Rect::new(380.0, 360.0, 380.0, 180.0),
+        &ErrorStateConfig::new("Sync paused", "Remote state is out of date.")
+            .with_code("ERR_TIMEOUT")
+            .with_recovery("Retry"),
+        false,
+    );
+    assert!(!retry_btn.is_empty());
+
+    draw_skeleton_lines(&mut dl, &theme, Rect::new(780.0, 360.0, 260.0, 120.0), 4, 14.0, 10.0, 0.35);
+
+    assert_eq!(FreshnessState::from_age(0.4, 1.0, true), FreshnessState::Live);
+    assert_eq!(FreshnessState::from_age(2.5, 1.0, true), FreshnessState::Aging);
+    assert_eq!(FreshnessState::from_age(6.0, 1.0, true), FreshnessState::Stale);
+    assert_eq!(FreshnessState::from_age(0.1, 1.0, false), FreshnessState::Disconnected);
+
+    let badge_r = draw_freshness_badge(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        Point::new(780.0, 500.0),
+        FreshnessState::Live,
+        Some("0.4s"),
+    );
+    assert!(badge_r.w > 40.0 && badge_r.h >= 22.0);
+
+    // Command Palette filtering, keyboard nav, Enter execution, Escape close, and opaque Z3 shell
+    let items = vec![
+        CommandPaletteItem::new("ov", "Go to Overview", "NAV").with_shortcut("1"),
+        CommandPaletteItem::new("sh", "Open Shader Workbench", "NAV").with_shortcut("3"),
+        CommandPaletteItem::new("m_ice", "Switch Mood: Calm Ice", "THEME").with_keywords("cyan"),
+    ];
+    let mut state = CommandPaletteState::new();
+    state.open(&items);
+    let layout = draw_command_palette(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        vp,
+        &items,
+        &mut state,
+        Point::new(640.0, 220.0),
+        0.016,
+    );
+    assert_eq!(layout.row_rects.len(), 3);
+    assert!(
+        dl.sdf_cmds.iter().any(|s| (s.rect[2] - layout.panel_rect.w).abs() < 1.0
+            && (s.rect[3] - layout.panel_rect.h).abs() < 1.0
+            && s.color_top[3] >= 0.999),
+        "command palette Z3 shell must stay opaque (alpha = 1.0)"
+    );
+
+    // Typing "ice" filters down to the Calm Ice item and Enter executes index 2.
+    let _ = handle_command_palette_event(
+        &UiEvent::TextInput { text: "ice".into() },
+        &items,
+        &mut state,
+        &layout,
+    );
+    assert_eq!(state.filtered_indices(), &[2]);
+    let chosen = handle_command_palette_event(
+        &UiEvent::KeyDown {
+            key: Key::Named(NamedKey::Enter),
+            mods: vellum_core::Modifiers::default(),
+        },
+        &items,
+        &mut state,
+        &layout,
+    );
+    assert_eq!(chosen, Some(2));
+    assert!(!state.open);
+
+    // Escape dismisses without executing.
+    state.open(&items);
+    let esc_res = handle_command_palette_event(
+        &UiEvent::KeyDown {
+            key: Key::Named(NamedKey::Escape),
+            mods: vellum_core::Modifiers::default(),
+        },
+        &items,
+        &mut state,
+        &layout,
+    );
+    assert_eq!(esc_res, None);
+    assert!(!state.open);
+
+    // Empty query result still renders cleanly without panicking.
+    state.open(&items);
+    let _ = handle_command_palette_event(
+        &UiEvent::TextInput { text: "zzzznomatch".into() },
+        &items,
+        &mut state,
+        &layout,
+    );
+    assert!(state.filtered_indices().is_empty());
+    let empty_layout = draw_command_palette(
+        &mut dl,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &theme,
+        vp,
+        &items,
+        &mut state,
+        Point::ZERO,
+        0.016,
+    );
+    assert!(empty_layout.row_rects.is_empty());
+
+    let rgba = renderer
+        .render_headless_rgba(1280, 800, 1.0, theme.palette.canvas, &dl, &mut atlas, 1.0)
+        .expect("headless render of formidable primitives");
+    assert_eq!(rgba.len(), 1280 * 800 * 4);
+}

@@ -316,7 +316,10 @@ impl VellumApp for FinancialTerminalApp {
         let safe = ctx.safe_rect();
         let pad = 16.0;
 
-        // 1. Header Bar (Ticker Switcher + Theme Switcher)
+        // Atmospheric volumetric depth backdrop (FX Mode 16)
+        draw_atmospheric_backdrop(ctx.draw, &theme, safe, self.sim_time, self.streaming);
+
+        // 1. Header Bar (Ticker Switcher + Freshness Badge + Theme Switcher)
         let hdr = Rect::new(safe.x + pad, safe.y + 12.0, safe.w - pad * 2.0, 44.0);
         draw_panel(ctx.draw, &theme, hdr, Elevation::Z1Pane);
 
@@ -349,12 +352,27 @@ impl VellumApp for FinancialTerminalApp {
                 if self.symbol_idx == i {
                     ButtonStyle::Primary
                 } else {
-                    ButtonStyle::Secondary
+                    ButtonStyle::Soft
                 },
                 &state,
             );
             sx += 98.0;
         }
+        let freshness = if self.streaming {
+            FreshnessState::Live
+        } else {
+            FreshnessState::Stale
+        };
+        let _ = draw_freshness_badge(
+            ctx.draw,
+            ctx.text,
+            ctx.atlas,
+            ctx.icons,
+            &theme,
+            Point::new(sx + 6.0, hdr.y + 11.0),
+            freshness,
+            if self.streaming { Some("0.4s") } else { Some("PAUSED") },
+        );
 
         let mut tx = hdr.right() - 12.0;
         for i in (0..4).rev() {

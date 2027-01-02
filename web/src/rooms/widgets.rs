@@ -510,7 +510,163 @@ fn render_controls_tab(
         ],
     );
 
-    right_card.y + right_card.h + 28.0
+    // System States & Command Palette showcase row (full width beneath left/right control cards)
+    let states_y = left_card.bottom().max(right_card.bottom()) + 16.0;
+    let states_h = if narrow { 430.0 } else { 228.0 };
+    let states_panel = Rect::new(ox, states_y, max_w, states_h);
+    let s_in = draw_hud_panel(
+        dl,
+        text,
+        atlas,
+        theme,
+        states_panel,
+        &HudPanelConfig {
+            title: "SYSTEM STATES // EMPTY, ERROR, SKELETON, FRESHNESS & CTRL+K PALETTE",
+            chamfer: 12.0,
+            corner_mask: ChamferMask::DIAGONAL,
+            left_anchor_bar: true,
+            ..Default::default()
+        },
+    );
+    draw_hud_spotlight(dl, theme, states_panel, 12.0, app.pointer);
+
+    let scols = if narrow { 1usize } else { 3usize };
+    let sgap = 12.0;
+    let sw = (s_in.w - sgap * (scols as f32 - 1.0)) / scols as f32;
+    let sh = if narrow { 116.0 } else { s_in.h - 4.0 };
+
+    // 1. Empty state card
+    let r_empty = Rect::new(s_in.x, s_in.y, sw, sh);
+    let cmd_btn = draw_empty_state(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        r_empty,
+        &EmptyStateConfig::new(
+            CoreIcon::Search,
+            "No Active Alerts",
+            "All subsystems report nominal telemetry across 18 FX modes.",
+        )
+        .with_action("Open Ctrl+K Palette"),
+        app.hovered_hit == Some(HitId::OpenCommandPalette),
+    );
+    if !cmd_btn.is_empty() {
+        app.hits.push(HitTarget {
+            rect: cmd_btn,
+            id: HitId::OpenCommandPalette,
+            cursor: CursorKind::Pointer,
+        });
+    }
+
+    // 2. Structured Error recovery card
+    let r_err = if narrow {
+        Rect::new(s_in.x, r_empty.bottom() + sgap, sw, 134.0)
+    } else {
+        Rect::new(r_empty.right() + sgap, s_in.y, sw, sh)
+    };
+    let retry_lbl = if app.widgets_retry_count > 0 {
+        "Retry Again"
+    } else {
+        "Retry Sync"
+    };
+    let retry_btn = draw_error_state(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        r_err,
+        &ErrorStateConfig::new("Telemetry Feed Paused", "Cached readings are aging behind cadence.")
+            .with_code("ERR_FEED_STALE")
+            .with_recovery(retry_lbl),
+        app.hovered_hit == Some(HitId::RetryStateDemo),
+    );
+    if !retry_btn.is_empty() {
+        app.hits.push(HitTarget {
+            rect: retry_btn,
+            id: HitId::RetryStateDemo,
+            cursor: CursorKind::Pointer,
+        });
+    }
+
+    // 3. Cadence-aware Freshness badges + loading skeleton
+    let r_misc = if narrow {
+        Rect::new(s_in.x, r_err.bottom() + sgap, sw, 128.0)
+    } else {
+        Rect::new(r_err.right() + sgap, s_in.y, sw, sh)
+    };
+    draw_panel(dl, theme, r_misc, Elevation::Z1Pane);
+    let m_in = r_misc.inset(12.0);
+    text.draw(
+        dl,
+        atlas,
+        "FRESHNESS & SKELETON",
+        m_in.x,
+        m_in.y,
+        None,
+        style_overline(theme, Some(readable_accent(theme, theme.palette.primary_soft, theme.palette.pane))),
+    );
+    let b1 = draw_freshness_badge(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        Point::new(m_in.x, m_in.y + 20.0),
+        FreshnessState::Live,
+        Some("0.4s"),
+    );
+    let b2 = draw_freshness_badge(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        Point::new(b1.right() + 6.0, m_in.y + 20.0),
+        FreshnessState::Aging,
+        Some("2.8s"),
+    );
+    if b2.right() + 72.0 <= m_in.right() {
+        let _ = draw_freshness_badge(
+            dl,
+            text,
+            atlas,
+            icons,
+            theme,
+            Point::new(b2.right() + 6.0, m_in.y + 20.0),
+            FreshnessState::Stale,
+            None,
+        );
+    } else {
+        let _ = draw_freshness_badge(
+            dl,
+            text,
+            atlas,
+            icons,
+            theme,
+            Point::new(m_in.x, b1.bottom() + 6.0),
+            FreshnessState::Stale,
+            Some("9.1s"),
+        );
+    }
+    let sk_y = if b2.right() + 72.0 <= m_in.right() {
+        b1.bottom() + 18.0
+    } else {
+        b1.bottom() + 38.0
+    };
+    draw_skeleton_lines(
+        dl,
+        theme,
+        Rect::new(m_in.x, sk_y, m_in.w, (m_in.bottom() - sk_y).max(24.0)),
+        3,
+        12.0,
+        10.0,
+        app.elapsed_secs as f32,
+    );
+
+    states_panel.y + states_panel.h + 28.0
 }
 
 #[allow(clippy::too_many_arguments)]

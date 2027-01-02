@@ -11,6 +11,7 @@
 pub mod badge;
 pub mod charts;
 pub mod color_picker;
+pub mod command_palette;
 pub mod control_state;
 pub mod controls;
 pub mod data_table;
@@ -19,9 +20,11 @@ pub mod overlay_geom;
 pub mod overlays;
 pub mod scroll;
 pub mod split_pane;
+pub mod states;
 pub mod surface;
 pub mod text_input;
 pub mod text_input_state;
+pub mod typography;
 pub mod virtual_list;
 
 pub use badge::{
@@ -41,6 +44,10 @@ pub use color_picker::{
     ColorPickerConfig, ColorPickerDrag, ColorPickerLayout, ColorPickerState, draw_color_picker,
     handle_color_picker_event, layout_color_picker,
 };
+pub use command_palette::{
+    CommandPaletteItem, CommandPaletteLayout, CommandPaletteState, draw_command_palette,
+    handle_command_palette_event,
+};
 pub use hud::{
     ChamferMask, HudButtonConfig, HudChipItem, HudChipStripConfig, HudChipStripLayout,
     HudDrawerConfig, HudDrawerLayout, HudMeterConfig, HudPanelConfig, HudPanelSpan,
@@ -50,8 +57,8 @@ pub use hud::{
     draw_hud_button_anim, draw_hud_callout, draw_hud_chip_strip, draw_hud_drawer, draw_hud_kbd,
     draw_hud_meter, draw_hud_panel, draw_hud_panel_begin, draw_hud_panel_end,
     draw_hud_pipeline_stepper, draw_hud_portal_overlay, draw_hud_reactor, draw_hud_scrollbar,
-    draw_hud_sort_indicator, draw_hud_top_rail, draw_hud_virtual_list, draw_hud_wrapped_text,
-    fit_hud_single_line, layout_hud_chip_strip, measure_hud_badge,
+    draw_hud_sort_indicator, draw_hud_spotlight, draw_hud_top_rail, draw_hud_virtual_list,
+    draw_hud_wrapped_text, fit_hud_single_line, layout_hud_chip_strip, measure_hud_badge,
 };
 pub use control_state::{
     CheckboxState, SliderConfig, SliderState, ToggleState, draw_checkbox_box, draw_progress_bar,
@@ -86,13 +93,21 @@ pub use scroll::{
 pub use split_pane::{
     SplitDirection, SplitPane, SplitPaneConfig, SplitPaneRects, SplitPaneState,
 };
+pub use states::{
+    EmptyStateConfig, ErrorStateConfig, FreshnessState, draw_empty_state, draw_error_state,
+    draw_freshness_badge, draw_skeleton_lines, draw_skeleton_rect,
+};
 pub use surface::{
     AVATAR_STACK_STEP_RATIO, AvatarPresence, AvatarRingConfig, DeviceKind, MAX_AVATAR_STACK,
-    avatar_stack_step, avatar_stack_visible_count, device_status_icons_width, draw_avatar_ring,
-    draw_avatar_stack, draw_avatar_stack_with_fallback, draw_avatar_with_devices, draw_card,
-    draw_device_icon,
-    draw_device_status_icons, draw_divider, draw_focus_ring, draw_panel, draw_panel_with_radii,
-    draw_pill, draw_surface_style, draw_well, measure_avatar_stack_width,
+    avatar_stack_step, avatar_stack_visible_count, device_status_icons_width,
+    draw_atmospheric_backdrop, draw_avatar_ring, draw_avatar_stack,
+    draw_avatar_stack_with_fallback, draw_avatar_with_devices, draw_card, draw_device_icon,
+    draw_device_status_icons, draw_divider, draw_focus_ring, draw_interactive_surface, draw_panel,
+    draw_panel_with_radii, draw_pill, draw_surface_style, draw_well, measure_avatar_stack_width,
+};
+pub use typography::{
+    PROSE_MAX_MEASURE_DP, draw_prose, style_body, style_body_sm, style_caption, style_display,
+    style_h1, style_h2, style_h3, style_metric, style_micro, style_mono, style_overline,
 };
 pub use text_input::{
     ComposerAction, ComposerPillConfig, ComposerPillRects, TextInputDrawOptions, TextInputHitMap,

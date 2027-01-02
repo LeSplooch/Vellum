@@ -93,10 +93,10 @@ Vertex expansion computes tight asymmetric shadow padding (`blur * 2.15 + max(sp
 
 ### `tex.wgsl` — Glyphs, Icons & External Images
 
-- **Alpha-mask mode (`params.y > 0.5`)**: Applies an optical gamma lift `pow(sample.a, 0.80)` so light glyphs and vector SDF icons retain crisp weight on dark surfaces without fringing.
+- **Alpha-mask mode (`params.y > 0.5`)**: Applies polarity-aware optical gamma (`mix(0.68, 1.04, smoothstep(0.04, 0.45, fg_luma))`) so dark-on-light stems gain crisp optical weight while light-on-dark glyphs avoid halo bloom under linear-to-sRGB blending.
 - **Full RGBA mode (`params.y <= 0.5`)**: Samples avatars, photos, color emojis, and sprites with analytical SDF rounded-corner clipping and optional soft edge feathering (`params.w`).
 
-### `fx.wgsl` — 16-Mode Procedural GPU Effects
+### `fx.wgsl` — 18-Mode Procedural GPU Effects
 
 | Mode | Effect | Primary Usage |
 | :---: | --- | --- |
@@ -116,6 +116,8 @@ Vertex expansion computes tight asymmetric shadow padding (`blur * 2.15 + max(sp
 | `13` | Single-quad procedural tactical HUD grid + radial core glow + scanline | Full-screen HUD backdrops in one GPU draw |
 | `14` | Analytical partial circular arc ring with wrap-free radial endcaps | Counter-rotating orbital reactor rings & radial scales |
 | `15` | Live rotating radar sweep cone with concentric rings and leading beam | Orbital radar widgets & spatial scanners |
+| `16` | Volumetric atmospheric depth backdrop (dual drifting lobes + optical vignette + IGN dither) | Single-quad ambient depth canvases (`draw_atmospheric_backdrop`) |
+| `17` | Interactive pointer-reactive specular spotlight & edge glow (rounded/chamfered SDF) | Tactile card & HUD panel hover lighting (`draw_interactive_surface`, `draw_hud_spotlight`) |
 
 ---
 
@@ -178,7 +180,8 @@ Applications register custom `wgpu::RenderPipeline` passes on `Renderer::custom_
   - `Theme::daylight_paper()` — Crisp warm parchment light mode (WCAG AA+) with crisp 1px hairlines.
   - `Theme::obsidian_studio()` — Neutral pro-tool/DAW dark charcoal (`Density::Compact`, tight radii).
   - `Theme::high_contrast()` — Pure-black WCAG AAA (`>= 7.0:1`) accessible theme with high-visibility borders.
-- **Live interpolation & JSON serde**: `Theme::lerp(&other, t)` smoothly interpolates all colors, shadows, borders, radii, spacing, typography, spring parameters, and `custom_colors` map entries for animated theme switching.
+- **Live interpolation & JSON serde**: `Theme::lerp(&other, t)` smoothly interpolates all colors, shadows, borders, radii, spacing, typography, spring parameters, and `custom_colors` map entries for animated theme switching. `Theme::lerp_oklch(&other, t)` performs perceptually uniform shortest-arc OKLCH transitions, backed by zero-dependency `Color::to_oklch`/`from_oklch`/`ensure_contrast` and `Theme::readable_muted`/`readable_accent`.
+- **Formidable widget primitives (`vellum-widgets`)**: `typography` (semantic text helpers + `PROSE_MAX_MEASURE_DP` `draw_prose`), `states` (`draw_empty_state`, `draw_error_state`, `draw_skeleton_rect`/`draw_skeleton_lines`, cadence-aware `FreshnessState` + `draw_freshness_badge`), and `command_palette` (keyboard-first `Ctrl+K`/`⌘K` `CommandPaletteState`/`draw_command_palette`/`handle_command_palette_event` with opaque Z3 shell and `HoverPillTracker`).
 
 ---
 
