@@ -1490,6 +1490,64 @@ pub fn draw_hud_kv_grid(
     rows as f32 * rh + (rows.saturating_sub(1) as f32) * gap_y
 }
 
+/// Horizontal inner padding used by [`draw_hud_inspector_row`] and
+/// [`draw_hud_inspector_row_custom`].
+pub const HUD_INSPECTOR_ROW_PAD_X: f32 = 12.0;
+
+/// Returns the usable inner body width for a chamfered inspector row of outer width `row_width`.
+#[inline]
+pub fn hud_inspector_row_body_width(row_width: f32) -> f32 {
+    (row_width - HUD_INSPECTOR_ROW_PAD_X * 2.0).max(40.0)
+}
+
+/// Geometry returned by [`draw_hud_inspector_row_custom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudInspectorRowLayout {
+    /// Clickable header strip rectangle (height `40.0` when rendered).
+    pub header_rect: Rect,
+    /// Visible clipped body region inside the chamfered frame (empty when collapsed).
+    pub body_clip_rect: Rect,
+    /// Total rendered outer height (`header + visible body`).
+    pub total_height: f32,
+    /// `true` when `max_body_height` capped the body below its full measured height.
+    pub overflowed: bool,
+}
+
+/// Configuration for [`draw_hud_inspector_row_custom`], where the caller measures and renders
+/// arbitrary rich content (formatted markdown, code blocks, structured rows) inside the body.
+#[derive(Debug, Clone, Copy)]
+pub struct HudInspectorRowCustomConfig<'a> {
+    pub kind_label: &'a str,
+    pub kind_color: Color,
+    pub title: &'a str,
+    pub meta: Option<&'a str>,
+    pub badge_right: Option<&'a str>,
+    pub badge_right_color: Option<Color>,
+    pub has_body: bool,
+    /// Optional cap on visible body height in logical dp. `None` (default) renders the full body
+    /// without silent truncation; `Some(cap)` caps the body and renders an overflow fade indicator.
+    pub max_body_height: Option<f32>,
+    pub open_t: f32,
+    pub hovered: bool,
+}
+
+impl<'a> Default for HudInspectorRowCustomConfig<'a> {
+    fn default() -> Self {
+        Self {
+            kind_label: "",
+            kind_color: Color::WHITE,
+            title: "",
+            meta: None,
+            badge_right: None,
+            badge_right_color: None,
+            has_body: true,
+            max_body_height: None,
+            open_t: 0.0,
+            hovered: false,
+        }
+    }
+}
+
 /// Configuration for [`draw_hud_inspector_row`].
 #[derive(Debug, Clone, Copy)]
 pub struct HudInspectorRowConfig<'a> {
@@ -1501,15 +1559,39 @@ pub struct HudInspectorRowConfig<'a> {
     pub badge_right_color: Option<Color>,
     pub body: &'a str,
     pub body_mono: bool,
+    /// Optional cap on visible body height in logical dp. Defaults to `None` (uncapped inside
+    /// scroll views) so long logs and replies are never silently chopped mid-sentence.
+    pub max_body_height: Option<f32>,
     pub open_t: f32,
     pub hovered: bool,
 }
 
-/// Draws a structured, expandable inspector row (for tool calls, commands, thoughts, or notes)
-/// with a kind pill, readable title, metadata timestamp, optional right badge, and animated body.
-/// Returns `(header_rect, total_height)`.
+impl<'a> Default for HudInspectorRowConfig<'a> {
+    fn default() -> Self {
+        Self {
+            kind_label: "",
+            kind_color: Color::WHITE,
+            title: "",
+            meta: None,
+            badge_right: None,
+            badge_right_color: None,
+            body: "",
+            body_mono: false,
+            max_body_height: None,
+            open_t: 0.0,
+            hovered: false,
+        }
+    }
+}
+
+/// Draws a structured, expandable inspector row with custom caller-rendered body content.
+///
+/// Pass `body_content_height` pre-measured for [`hud_inspector_row_body_width`]`(w)`. When the row
+/// is open (`open_t > 0`), `draw_body` is invoked inside a strict body clip rect with
+/// `(dl, text, atlas, body_rect, alpha)` where `body_rect` is the padded interior origin/size and
+/// `alpha` is `open_t.clamp(0.0, 1.0)`.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_hud_inspector_row(
+pub fn draw_hud_inspector_row_custom(
     dl: &mut DrawList,
     text: &mut TextEngine,
     atlas: &mut TextureAtlas,
@@ -1518,28 +1600,37 @@ pub fn draw_hud_inspector_row(
     x: f32,
     y: f32,
     w: f32,
-    config: &HudInspectorRowConfig<'_>,
-) -> (Rect, f32) {
+    body_content_height: f32,
+    config: &HudInspectorRowCustomConfig<'_>,
+    draw_body: impl FnOnce(&mut DrawList, &mut TextEngine, &mut TextureAtlas, Rect, f32),
+) -> HudInspectorRowLayout {
     if w < 100.0 {
-        return (Rect::ZERO, 0.0);
+        return HudInspectorRowLayout {
+            header_rect: Rect::ZERO,
+            body_clip_rect: Rect::ZERO,
+            total_height: 0.0,
+            overflowed: false,
+        };
     }
     let t = config.open_t.clamp(0.0, 1.0);
-    let has_body = !config.body.trim().is_empty();
+    let has_body = config.has_body && body_content_height > 0.0;
     let hdr_h = 40.0;
-    let pad_x = 12.0;
+    let pad_x = HUD_INSPECTOR_ROW_PAD_X;
+    let body_w = hud_inspector_row_body_width(w);
 
-    let body_st = if config.body_mono {
-        TextStyle::mono(theme.sp(11.8), theme.palette.ink).with_line_height(theme.sp(11.8) * 1.46)
-    } else {
-        TextStyle::prose(theme.sp(13.8), theme.palette.ink)
+    let raw_bh = body_content_height.max(0.0);
+    let (capped_bh, overflowed) = match config.max_body_height {
+        Some(cap) if cap.is_finite() => {
+            let eff_cap = cap.max(24.0);
+            if raw_bh > eff_cap + 0.5 {
+                (eff_cap, true)
+            } else {
+                (raw_bh, false)
+            }
+        }
+        _ => (raw_bh, false),
     };
-    let body_w = (w - pad_x * 2.0).max(40.0);
-    let full_body_h = if has_body {
-        let (_, bh) = text.measure_wrapped(config.body, body_st, body_w);
-        bh.min(420.0) + 18.0
-    } else {
-        0.0
-    };
+    let full_body_h = if has_body { capped_bh + 18.0 } else { 0.0 };
     let vis_body_h = full_body_h * t;
     let total_h = hdr_h + vis_body_h;
     let outer = Rect::new(x, y, w, total_h);
@@ -1637,29 +1728,129 @@ pub fn draw_hud_inspector_row(
         title_st,
     );
 
-    if has_body && vis_body_h > 1.0 {
+    let body_clip = if has_body && vis_body_h > 1.0 {
         dl.rect(
             Rect::new(x + pad_x, y + hdr_h, (w - pad_x * 2.0).max(4.0), 1.0),
             config.kind_color.with_alpha(0.24 * t),
         );
-        dl.push_clip(Rect::new(x + 1.0, y + hdr_h + 1.0, (w - 2.0).max(1.0), (vis_body_h - 1.0).max(0.0)));
-        let anim_st = TextStyle {
-            color: body_st.color.mul_alpha(t),
-            ..body_st
-        };
-        text.draw_wrapped(
-            dl,
-            atlas,
-            config.body,
-            x + pad_x,
-            y + hdr_h + 9.0,
-            body_w,
-            anim_st,
+        let clip_r = Rect::new(
+            x + 1.0,
+            y + hdr_h + 1.0,
+            (w - 2.0).max(1.0),
+            (vis_body_h - 1.0).max(0.0),
         );
-        dl.pop_clip();
-    }
+        dl.push_clip(clip_r);
+        let body_rect = Rect::new(x + pad_x, y + hdr_h + 9.0, body_w, capped_bh);
+        draw_body(dl, text, atlas, body_rect, t);
 
-    (Rect::new(x, y, w, hdr_h), total_h)
+        if overflowed && vis_body_h > 26.0 {
+            let fade_h = 28.0_f32.min(clip_r.h);
+            let fade_y = clip_r.bottom() - fade_h;
+            dl.rect_gradient(
+                Rect::new(clip_r.x, fade_y, clip_r.w, fade_h),
+                0.0,
+                bg.with_alpha(0.0),
+                bg.with_alpha(0.96 * t),
+            );
+            let hint = "… truncated";
+            let hst = TextStyle::mono_semibold(
+                theme.sp(9.5),
+                readable_accent(theme, config.kind_color, bg).mul_alpha(t),
+            );
+            let (hw, hh) = text.measure(hint, hst, None);
+            text.draw(
+                dl,
+                atlas,
+                hint,
+                clip_r.right() - pad_x - hw,
+                clip_r.bottom() - hh - 4.0,
+                None,
+                hst,
+            );
+        }
+        dl.pop_clip();
+        clip_r
+    } else {
+        Rect::ZERO
+    };
+
+    HudInspectorRowLayout {
+        header_rect: Rect::new(x, y, w, hdr_h),
+        body_clip_rect: body_clip,
+        total_height: total_h,
+        overflowed,
+    }
+}
+
+/// Draws a structured, expandable inspector row (for tool calls, commands, thoughts, or notes)
+/// with a kind pill, readable title, metadata timestamp, optional right badge, and animated body.
+/// Returns `(header_rect, total_height)`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_inspector_row(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    config: &HudInspectorRowConfig<'_>,
+) -> (Rect, f32) {
+    if w < 100.0 {
+        return (Rect::ZERO, 0.0);
+    }
+    let has_body = !config.body.trim().is_empty();
+    let body_st = if config.body_mono {
+        TextStyle::mono(theme.sp(11.8), theme.palette.ink).with_line_height(theme.sp(11.8) * 1.46)
+    } else {
+        TextStyle::prose(theme.sp(13.8), theme.palette.ink)
+    };
+    let body_w = hud_inspector_row_body_width(w);
+    let measured_bh = if has_body {
+        text.measure_wrapped(config.body, body_st, body_w).1
+    } else {
+        0.0
+    };
+    let lay = draw_hud_inspector_row_custom(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        x,
+        y,
+        w,
+        measured_bh,
+        &HudInspectorRowCustomConfig {
+            kind_label: config.kind_label,
+            kind_color: config.kind_color,
+            title: config.title,
+            meta: config.meta,
+            badge_right: config.badge_right,
+            badge_right_color: config.badge_right_color,
+            has_body,
+            max_body_height: config.max_body_height,
+            open_t: config.open_t,
+            hovered: config.hovered,
+        },
+        |dl, text, atlas, body_rect, alpha| {
+            let anim_st = TextStyle {
+                color: body_st.color.mul_alpha(alpha),
+                ..body_st
+            };
+            text.draw_wrapped(
+                dl,
+                atlas,
+                config.body,
+                body_rect.x,
+                body_rect.y,
+                body_rect.w,
+                anim_st,
+            );
+        },
+    );
+    (lay.header_rect, lay.total_height)
 }
 
 // ============================================================================
@@ -1980,12 +2171,105 @@ diff --git a/src/lib.rs b/src/lib.rs
                 badge_right_color: Some(theme.palette.success),
                 body: "running 42 tests\ntest result: ok. 42 passed; 0 failed",
                 body_mono: true,
+                max_body_height: None,
                 open_t: 1.0,
                 hovered: false,
             },
         );
         assert_eq!(hdr.h, 40.0);
         assert!(row_h > 65.0);
+
+        // Long body (>420px tall) renders uncapped by default and caps cleanly with overflow fade when configured.
+        let long_body = (0..45)
+            .map(|i| format!("Line {i:02}: detailed build log output spanning well past 420px"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut dl_long = DrawList::new(800.0, 2000.0, 1.0);
+        let (_, uncapped_h) = draw_hud_inspector_row(
+            &mut dl_long,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            10.0,
+            10.0,
+            760.0,
+            &HudInspectorRowConfig {
+                kind_label: "T3 AGENT",
+                kind_color: theme.palette.primary,
+                title: "Long reply",
+                body: &long_body,
+                body_mono: false,
+                max_body_height: None,
+                open_t: 1.0,
+                ..HudInspectorRowConfig::default()
+            },
+        );
+        assert!(
+            uncapped_h > 600.0,
+            "uncapped inspector row must not silently clip at 420px, got {uncapped_h}"
+        );
+
+        let mut dl_cap = DrawList::new(800.0, 600.0, 1.0);
+        let mut callback_rect = Rect::ZERO;
+        let mut callback_alpha = 0.0_f32;
+        let custom_cap = draw_hud_inspector_row_custom(
+            &mut dl_cap,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            10.0,
+            10.0,
+            760.0,
+            720.0,
+            &HudInspectorRowCustomConfig {
+                kind_label: "NOTE",
+                kind_color: theme.palette.primary_soft,
+                title: "Custom capped body",
+                has_body: true,
+                max_body_height: Some(160.0),
+                open_t: 1.0,
+                ..HudInspectorRowCustomConfig::default()
+            },
+            |_dl, _t, _a, rect, alpha| {
+                callback_rect = rect;
+                callback_alpha = alpha;
+            },
+        );
+        assert!(custom_cap.overflowed);
+        assert!((custom_cap.total_height - (40.0 + 160.0 + 18.0)).abs() < 0.01);
+        assert!((callback_rect.w - hud_inspector_row_body_width(760.0)).abs() < 0.01);
+        assert!((callback_rect.h - 160.0).abs() < 0.01);
+        assert!((callback_alpha - 1.0).abs() < 0.001);
+        assert!(custom_cap.body_clip_rect.h > 150.0);
+
+        let mut dl_half = DrawList::new(800.0, 600.0, 1.0);
+        let custom_half = draw_hud_inspector_row_custom(
+            &mut dl_half,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            10.0,
+            10.0,
+            760.0,
+            520.0,
+            &HudInspectorRowCustomConfig {
+                kind_label: "T3 AGENT",
+                kind_color: theme.palette.primary,
+                title: "Custom uncapped body",
+                has_body: true,
+                max_body_height: None,
+                open_t: 0.5,
+                ..HudInspectorRowCustomConfig::default()
+            },
+            |_dl, _t, _a, _rect, alpha| {
+                assert!((alpha - 0.5).abs() < 0.001);
+            },
+        );
+        assert!(!custom_half.overflowed);
+        assert!((custom_half.total_height - (40.0 + (520.0 + 18.0) * 0.5)).abs() < 0.01);
 
         let prev = draw_hud_preview_banner(
             &mut dl,

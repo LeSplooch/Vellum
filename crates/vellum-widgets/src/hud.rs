@@ -1507,10 +1507,28 @@ pub fn draw_hud_anchor_grid(
     cells
 }
 
+/// Returns the usable inner body width for [`draw_hud_callout`] and [`draw_hud_callout_custom`].
+#[inline]
+pub fn hud_callout_content_width(callout_width: f32) -> f32 {
+    (callout_width - 14.0 * 2.0 - 22.0).max(40.0)
+}
+
+/// Geometry returned by [`draw_hud_callout_custom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudCalloutLayout {
+    pub outer_rect: Rect,
+    pub body_rect: Rect,
+    pub total_height: f32,
+}
+
 /// Draws a chamfered Space-HUD severity callout (info, success, warning, danger) with left accent
-/// bar, vector icon, bold title, and wrapped body copy. Returns the rendered height.
+/// bar, vector icon, bold title, and a caller-rendered custom body of height `body_height`.
+///
+/// Pass `body_height` pre-measured at [`hud_callout_content_width`]`(w)`. The `draw_body` callback
+/// receives `(dl, text, atlas, body_rect, default_ink)` where `default_ink` has guaranteed WCAG
+/// contrast on the callout background.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_hud_callout(
+pub fn draw_hud_callout_custom(
     dl: &mut DrawList,
     text: &mut TextEngine,
     atlas: &mut TextureAtlas,
@@ -1520,11 +1538,16 @@ pub fn draw_hud_callout(
     y: f32,
     w: f32,
     title: &str,
-    body: &str,
+    body_height: f32,
     tone: SeverityTone,
-) -> f32 {
+    draw_body: impl FnOnce(&mut DrawList, &mut TextEngine, &mut TextureAtlas, Rect, Color),
+) -> HudCalloutLayout {
     if w < 60.0 {
-        return 0.0;
+        return HudCalloutLayout {
+            outer_rect: Rect::ZERO,
+            body_rect: Rect::ZERO,
+            total_height: 0.0,
+        };
     }
     let (accent, ic) = match tone {
         SeverityTone::Neutral => (theme.palette.primary, CoreIcon::Info),
@@ -1537,23 +1560,19 @@ pub fn draw_hud_callout(
     let pad_x = 14.0;
     let pad_y = 11.0;
     let text_x = x + pad_x + 22.0;
-    let text_w = (w - pad_x * 2.0 - 22.0).max(40.0);
+    let text_w = hud_callout_content_width(w);
 
     let title_col = hud_readable_accent(theme, accent, bg);
     let title_st = TextStyle::display_bold(theme.sp(12.0), title_col).with_letter_spacing(0.8);
-    let body_st = TextStyle::prose(theme.sp(13.5), contrasting_ink(theme, bg));
+    let default_ink = contrasting_ink(theme, bg);
 
     let (_, th) = if title.is_empty() {
         (0.0, 0.0)
     } else {
         text.measure_wrapped(title, title_st, text_w)
     };
-    let (_, bh) = if body.is_empty() {
-        (0.0, 0.0)
-    } else {
-        text.measure_wrapped(body, body_st, text_w)
-    };
-    let gap = if !title.is_empty() && !body.is_empty() { 4.0 } else { 0.0 };
+    let bh = body_height.max(0.0);
+    let gap = if !title.is_empty() && bh > 0.0 { 4.0 } else { 0.0 };
     let total_h = (pad_y * 2.0 + th + gap + bh).max(40.0);
     let rect = Rect::new(x, y, w, total_h);
 
@@ -1573,20 +1592,25 @@ pub fn draw_hud_callout(
         text.draw_wrapped(dl, atlas, title, text_x, cy, text_w, title_st);
         cy += th + gap;
     }
-    if !body.is_empty() {
-        text.draw_wrapped(dl, atlas, body, text_x, cy, text_w, body_st);
-    }
+    let body_rect = if bh > 0.0 {
+        let br = Rect::new(text_x, cy, text_w, bh);
+        draw_body(dl, text, atlas, br, default_ink);
+        br
+    } else {
+        Rect::ZERO
+    };
 
-    total_h
+    HudCalloutLayout {
+        outer_rect: rect,
+        body_rect,
+        total_height: total_h,
+    }
 }
 
-/// Draws a spring-animated chamfered HUD accordion (expandable disclosure item).
-///
-/// Pass `open_t` in `0.0..=1.0` (e.g. from a [`vellum_anim::SpringF32`]). Returns
-/// `(header_rect, total_height)` so callers can register clicks on `header_rect` and lay out
-/// stacked accordions smoothly as they expand and collapse.
+/// Draws a chamfered Space-HUD severity callout (info, success, warning, danger) with left accent
+/// bar, vector icon, bold title, and wrapped body copy. Returns the rendered height.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_hud_accordion(
+pub fn draw_hud_callout(
     dl: &mut DrawList,
     text: &mut TextEngine,
     atlas: &mut TextureAtlas,
@@ -1597,22 +1621,87 @@ pub fn draw_hud_accordion(
     w: f32,
     title: &str,
     body: &str,
+    tone: SeverityTone,
+) -> f32 {
+    if w < 60.0 {
+        return 0.0;
+    }
+    let text_w = hud_callout_content_width(w);
+    let body_st = TextStyle::prose(theme.sp(13.5), theme.palette.ink_strong);
+    let bh = if body.is_empty() {
+        0.0
+    } else {
+        text.measure_wrapped(body, body_st, text_w).1
+    };
+    draw_hud_callout_custom(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        x,
+        y,
+        w,
+        title,
+        bh,
+        tone,
+        |dl, text, atlas, body_rect, ink| {
+            let st = TextStyle { color: ink, ..body_st };
+            text.draw_wrapped(dl, atlas, body, body_rect.x, body_rect.y, body_rect.w, st);
+        },
+    )
+    .total_height
+}
+
+/// Returns the usable inner body width for [`draw_hud_accordion`] and
+/// [`draw_hud_accordion_custom`].
+#[inline]
+pub fn hud_accordion_body_width(accordion_width: f32) -> f32 {
+    (accordion_width - 14.0 * 2.0).max(40.0)
+}
+
+/// Geometry returned by [`draw_hud_accordion_custom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudAccordionLayout {
+    pub header_rect: Rect,
+    pub body_clip_rect: Rect,
+    pub total_height: f32,
+}
+
+/// Draws a spring-animated chamfered HUD accordion with custom caller-rendered body content of
+/// height `body_height` (measured at [`hud_accordion_body_width`]`(w)`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_accordion_custom(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    title: &str,
+    body_height: f32,
     open_t: f32,
     hovered: bool,
-) -> (Rect, f32) {
+    draw_body: impl FnOnce(&mut DrawList, &mut TextEngine, &mut TextureAtlas, Rect, f32),
+) -> HudAccordionLayout {
     if w < 60.0 {
-        return (Rect::ZERO, 0.0);
+        return HudAccordionLayout {
+            header_rect: Rect::ZERO,
+            body_clip_rect: Rect::ZERO,
+            total_height: 0.0,
+        };
     }
     let t = open_t.clamp(0.0, 1.0);
     let pad_x = 14.0;
     let title_st = TextStyle::sans_semibold(theme.sp(12.5), theme.palette.ink_strong);
-    let body_st = TextStyle::sans(theme.sp(12.0), theme.palette.ink);
     let title_w = (w - pad_x * 2.0 - 24.0).max(40.0);
-    let body_w = (w - pad_x * 2.0).max(40.0);
+    let body_w = hud_accordion_body_width(w);
 
     let (_, th) = text.measure_wrapped(title, title_st, title_w);
     let hdr_h = (th + 20.0).max(42.0);
-    let (_, full_bh) = text.measure_wrapped(body, body_st, body_w);
+    let full_bh = body_height.max(0.0);
     let full_body_area = full_bh + 22.0;
     let vis_body_h = full_body_area * t;
     let total_h = hdr_h + vis_body_h;
@@ -1660,30 +1749,89 @@ pub fn draw_hud_accordion(
         hud_readable_accent(theme, accent, bg),
     );
 
-    if vis_body_h > 1.0 {
+    let body_clip_rect = if vis_body_h > 1.0 {
         dl.rect(
             Rect::new(x + pad_x, y + hdr_h, (w - pad_x * 2.0).max(4.0), 1.0),
             accent.with_alpha(0.28 * t),
         );
         let body_clip = Rect::new(x, y + hdr_h + 1.0, w, (vis_body_h - 1.0).max(0.0));
         dl.push_clip(body_clip);
-        let animated_st = TextStyle {
-            color: body_st.color.mul_alpha(t),
-            ..body_st
-        };
-        text.draw_wrapped(
-            dl,
-            atlas,
-            body,
+        let body_rect = Rect::new(
             x + pad_x,
             y + hdr_h + 10.0 - (1.0 - t) * 6.0,
             body_w,
-            animated_st,
+            full_bh,
         );
+        draw_body(dl, text, atlas, body_rect, t);
         dl.pop_clip();
-    }
+        body_clip
+    } else {
+        Rect::ZERO
+    };
 
-    (header_rect, total_h)
+    HudAccordionLayout {
+        header_rect,
+        body_clip_rect,
+        total_height: total_h,
+    }
+}
+
+/// Draws a spring-animated chamfered HUD accordion (expandable disclosure item).
+///
+/// Pass `open_t` in `0.0..=1.0` (e.g. from a [`vellum_anim::SpringF32`]). Returns
+/// `(header_rect, total_height)` so callers can register clicks on `header_rect` and lay out
+/// stacked accordions smoothly as they expand and collapse.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_accordion(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    title: &str,
+    body: &str,
+    open_t: f32,
+    hovered: bool,
+) -> (Rect, f32) {
+    if w < 60.0 {
+        return (Rect::ZERO, 0.0);
+    }
+    let body_st = TextStyle::sans(theme.sp(12.0), theme.palette.ink);
+    let body_w = hud_accordion_body_width(w);
+    let (_, full_bh) = text.measure_wrapped(body, body_st, body_w);
+    let lay = draw_hud_accordion_custom(
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        x,
+        y,
+        w,
+        title,
+        full_bh,
+        open_t,
+        hovered,
+        |dl, text, atlas, body_rect, alpha| {
+            let animated_st = TextStyle {
+                color: body_st.color.mul_alpha(alpha),
+                ..body_st
+            };
+            text.draw_wrapped(
+                dl,
+                atlas,
+                body,
+                body_rect.x,
+                body_rect.y,
+                body_rect.w,
+                animated_st,
+            );
+        },
+    );
+    (lay.header_rect, lay.total_height)
 }
 
 /// Draws a compact chamfered keyboard shortcut keycap (`Ctrl+Z`, `Shift+Arrows`, etc.).
@@ -2682,12 +2830,13 @@ pub fn draw_hud_portal_overlay(
 }
 
 pub use crate::hud_workbench::{
-    HudChecklistConfig, HudChecklistItem, HudChecklistLayout, HudChecklistStatus, HudDiffLine,
-    HudDiffLineKind, HudDiffLineOwned, HudDiffViewerConfig, HudDiffViewerLayout,
-    HudInspectorRowConfig, HudKvGridConfig, HudKvItem, HudPreviewBannerConfig,
-    HudPreviewBannerLayout, HudTabBarConfig, HudTabBarLayout, HudTabItem, draw_hud_checklist,
-    draw_hud_completion_pulse, draw_hud_diff_viewer, draw_hud_inspector_row, draw_hud_kv_grid,
-    draw_hud_preview_banner, draw_hud_tab_bar, parse_unified_diff,
+    HUD_INSPECTOR_ROW_PAD_X, HudChecklistConfig, HudChecklistItem, HudChecklistLayout,
+    HudChecklistStatus, HudDiffLine, HudDiffLineKind, HudDiffLineOwned, HudDiffViewerConfig,
+    HudDiffViewerLayout, HudInspectorRowConfig, HudInspectorRowCustomConfig, HudInspectorRowLayout,
+    HudKvGridConfig, HudKvItem, HudPreviewBannerConfig, HudPreviewBannerLayout, HudTabBarConfig,
+    HudTabBarLayout, HudTabItem, draw_hud_checklist, draw_hud_completion_pulse,
+    draw_hud_diff_viewer, draw_hud_inspector_row, draw_hud_inspector_row_custom, draw_hud_kv_grid,
+    draw_hud_preview_banner, draw_hud_tab_bar, hud_inspector_row_body_width, parse_unified_diff,
 };
 
 #[cfg(test)]
@@ -2791,5 +2940,81 @@ mod hud_stepper_portal_tests {
             "reduced-motion portal must emit only a subtle crossfade veil with no sweep/grid FX"
         );
         assert_eq!(dl_rm.sdf_cmds.len(), 1);
+    }
+
+    #[test]
+    fn callout_custom_and_accordion_custom_layout_math_matches_chrome() {
+        let mut text = TextEngine::default();
+        let mut atlas = TextureAtlas::new(512, 512);
+        let icons = IconRegistry::new();
+        let theme = Theme::jarvis_calm();
+
+        let mut dl = DrawList::new(640.0, 500.0, 1.0);
+        let mut body_r = Rect::ZERO;
+        let callout = draw_hud_callout_custom(
+            &mut dl,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            16.0,
+            20.0,
+            520.0,
+            "LIVE PROGRESS",
+            92.0,
+            SeverityTone::Info,
+            |_dl, _t, _a, rect, ink| {
+                body_r = rect;
+                assert!(ink.a > 0.9);
+            },
+        );
+        assert!((body_r.w - hud_callout_content_width(520.0)).abs() < 0.01);
+        assert!((body_r.h - 92.0).abs() < 0.01);
+        assert!(callout.total_height >= 114.0);
+        assert_eq!(callout.outer_rect.w, 520.0);
+        assert!((callout.outer_rect.h - callout.total_height).abs() < 0.01);
+
+        let mut dl_acc = DrawList::new(640.0, 500.0, 1.0);
+        let closed = draw_hud_accordion_custom(
+            &mut dl_acc,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            16.0,
+            160.0,
+            520.0,
+            "REVISION TIMELINE (3)",
+            140.0,
+            0.0,
+            false,
+            |_dl, _t, _a, _rect, _alpha| panic!("closed accordion must not invoke draw_body"),
+        );
+        assert_eq!(closed.body_clip_rect, Rect::ZERO);
+        assert!((closed.total_height - closed.header_rect.h).abs() < 0.01);
+
+        let mut acc_rect = Rect::ZERO;
+        let open = draw_hud_accordion_custom(
+            &mut dl_acc,
+            &mut text,
+            &mut atlas,
+            &icons,
+            &theme,
+            16.0,
+            220.0,
+            520.0,
+            "REVISION TIMELINE (3)",
+            140.0,
+            1.0,
+            true,
+            |_dl, _t, _a, rect, alpha| {
+                acc_rect = rect;
+                assert!((alpha - 1.0).abs() < 0.001);
+            },
+        );
+        assert!((acc_rect.w - hud_accordion_body_width(520.0)).abs() < 0.01);
+        assert!((acc_rect.h - 140.0).abs() < 0.01);
+        assert!((open.total_height - (open.header_rect.h + 140.0 + 22.0)).abs() < 0.01);
+        assert!(open.body_clip_rect.h > 150.0);
     }
 }
