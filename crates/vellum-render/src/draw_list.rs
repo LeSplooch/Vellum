@@ -1992,6 +1992,65 @@ impl DrawList {
         });
     }
 
+    /// FX mode 17: Interactive pointer-reactive specular spotlight & edge illumination clipped
+    /// to an arbitrary 45-degree chamfer mask (`1=TL, 2=TR, 4=BR, 8=BL`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn surface_spotlight_chamfered(
+        &mut self,
+        rect: Rect,
+        pointer: Point,
+        chamfer: f32,
+        corner_mask: u8,
+        sheen_color: Color,
+        border_color: Color,
+    ) {
+        if rect.is_empty()
+            || !pointer.x.is_finite()
+            || !pointer.y.is_finite()
+            || (sheen_color.a <= 0.001 && border_color.a <= 0.001)
+        {
+            return;
+        }
+        // Keep the exact same CPU proximity cull and clip test as `surface_spotlight`.
+        let reach = rect.w.min(rect.h).mul_add(0.85, 0.0).clamp(110.0, 280.0) * 1.15;
+        let dx = if pointer.x < rect.x {
+            rect.x - pointer.x
+        } else if pointer.x > rect.right() {
+            pointer.x - rect.right()
+        } else {
+            0.0
+        };
+        let dy = if pointer.y < rect.y {
+            rect.y - pointer.y
+        } else if pointer.y > rect.bottom() {
+            pointer.y - rect.bottom()
+        } else {
+            0.0
+        };
+        if dx * dx + dy * dy > reach * reach {
+            return;
+        }
+        let px = self.px_rect(rect);
+        if !self.intersects_clip(px, 0.0, 0.0) {
+            return;
+        }
+        let pu = (pointer.x - rect.x) / rect.w.max(1.0);
+        let pv = (pointer.y - rect.y) / rect.h.max(1.0);
+        let chamfer_px = if chamfer.is_finite() {
+            (chamfer.max(0.0) * self.scale_factor).min(1023.0)
+        } else {
+            0.0
+        };
+        let packed = -((f32::from(corner_mask & 0x0F) + 1.0) * 1024.0 + chamfer_px);
+        self.push_fx(FxInstance {
+            rect: px,
+            color_a: sheen_color.to_linear(),
+            color_b: border_color.to_linear(),
+            params: [17.0, pu, pv, packed],
+            clip_rect: self.current_clip(),
+        });
+    }
+
     /// Draws an analytical anti-aliased solid circle centered at `(cx, cy)` with logical `radius`.
     pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, fill: Color) {
         if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.05 {
@@ -2169,5 +2228,17 @@ mod vector_primitive_tests {
         );
         assert_eq!(dl.fx_cmds[3].params[0], 9.0);
         assert!((dl.fx_cmds[3].params[3] + 9.0).abs() < 1e-4);
+
+        // Masked chamfered spotlight packs -((mask + 1) * 1024 + chamfer_px)
+        dl.surface_spotlight_chamfered(
+            card,
+            Point::new(220.0, 180.0),
+            14.0,
+            9,
+            Color::from_hex_a(0xFFFFFF, 0.08),
+            Color::from_hex_a(0xFFB22E, 0.50),
+        );
+        assert_eq!(dl.fx_cmds[4].params[0], 17.0);
+        assert!((dl.fx_cmds[4].params[3] + 10268.0).abs() < 1e-4);
     }
 }

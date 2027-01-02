@@ -972,13 +972,27 @@ pub fn draw_hud_spotlight(
     chamfer: f32,
     pointer: Point,
 ) {
+    draw_hud_spotlight_masked(dl, theme, rect, chamfer, ChamferMask::DIAGONAL, pointer);
+}
+
+/// Layers an interactive pointer-reactive specular spotlight & edge glow (FX Mode 17) tailored
+/// to a tactical HUD panel with an arbitrary [`ChamferMask`].
+pub fn draw_hud_spotlight_masked(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    chamfer: f32,
+    corner_mask: u8,
+    pointer: Point,
+) {
     if rect.is_empty() || !theme.ambient_effects || theme.scheme.is_high_contrast() {
         return;
     }
-    dl.surface_spotlight(
+    dl.surface_spotlight_chamfered(
         rect,
         pointer,
-        -chamfer.max(1.0),
+        chamfer.max(1.0),
+        corner_mask,
         theme.palette.primary_soft.with_alpha(if theme.scheme.is_light() {
             0.06
         } else {

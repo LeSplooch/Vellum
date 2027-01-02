@@ -954,13 +954,20 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     // kind == 17: Interactive Pointer-Reactive Surface Spotlight
-    // params.y = pointer_u, params.z = pointer_v, params.w = >=0 rounded radius px, <0 diagonal chamfer px
+    // params.y = pointer_u, params.z = pointer_v, params.w = >=0 rounded radius px,
+    // (-1024..0) diagonal chamfer px (mask 5), <=-1024 packed -((mask+1)*1024 + chamfer_px)
     let size = in.rect.zw;
     let half_sz = size * 0.5;
     let p = in.uv * size - half_sz;
     let corner_p = in.params.w;
     var d = 0.0;
-    if (corner_p < 0.0) {
+    if (corner_p <= -1024.0) {
+        let encoded = abs(corner_p);
+        let mask_plus_one = floor(encoded / 1024.0);
+        let chamfer_px = encoded - mask_plus_one * 1024.0;
+        let mask = i32(round(mask_plus_one)) - 1;
+        d = sd_chamfer_box(p, half_sz, chamfer_px, mask);
+    } else if (corner_p < 0.0) {
         d = sd_chamfer_box(p, half_sz, abs(corner_p), 5);
     } else {
         d = sd_round_rect(p, half_sz, corner_p);

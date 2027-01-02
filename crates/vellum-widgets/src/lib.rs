@@ -57,7 +57,8 @@ pub use hud::{
     draw_hud_button_anim, draw_hud_callout, draw_hud_chip_strip, draw_hud_drawer, draw_hud_kbd,
     draw_hud_meter, draw_hud_panel, draw_hud_panel_begin, draw_hud_panel_end,
     draw_hud_pipeline_stepper, draw_hud_portal_overlay, draw_hud_reactor, draw_hud_scrollbar,
-    draw_hud_sort_indicator, draw_hud_spotlight, draw_hud_top_rail, draw_hud_virtual_list,
+    draw_hud_sort_indicator, draw_hud_spotlight, draw_hud_spotlight_masked, draw_hud_top_rail,
+    draw_hud_virtual_list,
     draw_hud_wrapped_text, fit_hud_single_line, layout_hud_chip_strip, measure_hud_badge,
 };
 pub use control_state::{
