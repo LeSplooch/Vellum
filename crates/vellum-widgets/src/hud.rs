@@ -403,13 +403,13 @@ pub fn draw_hud_panel_begin(
     let fill = theme
         .palette
         .card
-        .with_alpha(if theme.scheme.is_dark() { 0.88 } else { 0.94 });
+        .with_alpha(if theme.scheme.is_dark() { 0.92 } else { 0.96 });
     let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
         0.95
     } else if theme.scheme.is_dark() {
-        0.56
+        0.36
     } else {
-        0.72
+        0.48
     });
 
     let prev_len = dl.fx_cmds.len();
@@ -611,6 +611,95 @@ pub fn draw_hud_badge(
         let st = TextStyle::sans_bold(theme.sp(10.5), fg).with_letter_spacing(1.1);
         let (_, th) = text.measure(label, st, None);
         text.draw(dl, atlas, label, text_x, rect.y + (rect.h - th) * 0.5, None, st);
+    }
+
+    rect
+}
+
+/// Draws a chamfered Space-HUD badge fitted strictly within `max_width`, smoothly scaling down
+/// and truncating the label when space is tight so badges never overflow narrow cards.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_badge_fitted(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    anchor: Point,
+    label: &str,
+    accent: Color,
+    icon: Option<CoreIcon>,
+    max_width: f32,
+) -> Rect {
+    let lead = if icon.is_some() { 15.0 } else { 11.0 };
+    let gap = if label.is_empty() { 0.0 } else { 6.0 };
+    let chrome_w = 18.0 + lead + gap;
+    let max_w = max_width.max(28.0);
+    let max_lbl_w = (max_w - chrome_w).max(12.0);
+    let base_st = TextStyle::sans_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
+    let (disp, fitted_st) = if label.is_empty() {
+        (String::new(), base_st)
+    } else {
+        fit_hud_single_line(text, label, base_st, max_lbl_w, theme.sp(8.6))
+    };
+    let (tw, th) = if disp.is_empty() {
+        (0.0, fitted_st.effective_line_height())
+    } else {
+        text.measure(&disp, fitted_st, None)
+    };
+    let w = (chrome_w + tw).clamp(28.0, max_w);
+    let h = (th + 9.0).max(23.0);
+    let rect = Rect::new(anchor.x, anchor.y, w, h);
+    let bg = theme
+        .palette
+        .card
+        .lerp(accent, if theme.scheme.is_dark() { 0.16 } else { 0.12 });
+    let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
+        0.95
+    } else {
+        0.58
+    });
+    dl.chamfer_rect(rect, 6.0, bg, 1.0, border, ChamferMask::DIAGONAL);
+
+    let fg = if accent.contrast_ratio(bg) >= 4.5 {
+        accent
+    } else {
+        contrasting_ink(theme, bg)
+    };
+
+    let lead_x = rect.x + 9.0;
+    let text_x = if let Some(ic) = icon {
+        let isz = 12.0;
+        dl.icon(
+            atlas,
+            icons,
+            IconId::Core(ic),
+            Rect::new(lead_x, rect.y + (rect.h - isz) * 0.5, isz, isz),
+            fg,
+        );
+        lead_x + isz + 6.0
+    } else {
+        let dot_r = 3.2;
+        dl.round_rect(
+            Rect::new(lead_x, rect.y + rect.h * 0.5 - dot_r, dot_r * 2.0, dot_r * 2.0),
+            dot_r,
+            accent,
+        );
+        lead_x + dot_r * 2.0 + 6.0
+    };
+
+    if !disp.is_empty() {
+        let draw_st = TextStyle { color: fg, ..fitted_st };
+        let (_, draw_th) = text.measure(&disp, draw_st, None);
+        text.draw(
+            dl,
+            atlas,
+            &disp,
+            text_x,
+            rect.y + (rect.h - draw_th) * 0.5,
+            None,
+            draw_st,
+        );
     }
 
     rect
@@ -883,12 +972,13 @@ pub fn draw_hud_reactor(
     );
 
     // 5. Inner core ring frame with recessed optical well for crisp center legibility
-    let core_r = radius * 0.44;
+    let compact = dim < 160.0;
+    let core_r = radius * if compact { 0.50 } else { 0.44 };
     let core_box = Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0);
     dl.round_rect(
         core_box,
         core_r,
-        theme.palette.well.with_alpha(0.84),
+        theme.palette.well.with_alpha(if compact { 0.90 } else { 0.84 }),
     );
     dl.arc_ring(core_box, 0.0, TAU, 1.6, bright.with_alpha(0.72), bright.with_alpha(0.72));
 
@@ -940,12 +1030,20 @@ pub fn draw_hud_reactor(
 
     // 7. Center telemetry readout (Title / Hero Value / Sub) — bounded strictly inside core disc
     let title_col = hud_readable_accent(theme, gold, theme.palette.canvas);
-    let title_st = TextStyle::sans_bold(theme.sp(9.8), title_col).with_letter_spacing(1.5);
-    let base_val_size = theme.sp((dim * 0.095).clamp(16.0, 24.0));
+    let title_st = TextStyle::sans_bold(
+        theme.sp(if compact { 8.2 } else { 9.8 }),
+        title_col,
+    )
+    .with_letter_spacing(if compact { 1.0 } else { 1.5 });
+    let base_val_size = theme.sp(if compact {
+        (dim * 0.125).clamp(13.0, 24.0)
+    } else {
+        (dim * 0.095).clamp(16.0, 24.0)
+    });
     let base_val_st = TextStyle::mono_bold(base_val_size, theme.palette.ink_strong);
-    let sub_st = TextStyle::mono(theme.sp(9.0), theme.palette.ink_muted);
+    let sub_st = TextStyle::mono(theme.sp(if compact { 8.0 } else { 9.0 }), theme.palette.ink_muted);
 
-    let max_core_w = (core_r * 1.88).max(60.0);
+    let max_core_w = (core_r * if compact { 1.72 } else { 1.88 }).max(if compact { 44.0 } else { 60.0 });
     let title_disp = text.truncate_to_width(config.center_title, title_st, max_core_w, "…");
     let val_floor = theme.sp(11.5).min(base_val_size);
     let (val_disp, val_st) =
@@ -955,12 +1053,13 @@ pub fn draw_hud_reactor(
     let (tw, th) = text.measure(&title_disp, title_st, None);
     let (vw, vh) = text.measure(&val_disp, val_st, None);
     let (sw, sh) = text.measure(&sub_disp, sub_st, None);
-    let stack_h = th + vh + sh + 4.0;
+    let row_gap = if compact { 1.0 } else { 2.0 };
+    let stack_h = th + vh + sh + row_gap * 2.0;
     let top_y = cy - stack_h * 0.5;
 
     text.draw(dl, atlas, &title_disp, cx - tw * 0.5, top_y, None, title_st);
-    text.draw(dl, atlas, &val_disp, cx - vw * 0.5, top_y + th + 2.0, None, val_st);
-    text.draw(dl, atlas, &sub_disp, cx - sw * 0.5, top_y + th + vh + 4.0, None, sub_st);
+    text.draw(dl, atlas, &val_disp, cx - vw * 0.5, top_y + th + row_gap, None, val_st);
+    text.draw(dl, atlas, &sub_disp, cx - sw * 0.5, top_y + th + vh + row_gap * 2.0, None, sub_st);
 }
 
 /// Layers an interactive pointer-reactive specular spotlight & edge glow (FX Mode 17) tailored
@@ -2368,10 +2467,13 @@ pub fn draw_hud_pipeline_stepper(
             } else {
                 theme.palette.ink_muted
             };
-            let base_st = TextStyle::sans_bold(base_lbl_sz, lbl_col).with_letter_spacing(0.75);
+            let is_tight = config.compact || rect.w < 300.0;
+            let base_st = TextStyle::sans_bold(base_lbl_sz, lbl_col)
+                .with_letter_spacing(if is_tight { 0.35 } else { 0.75 });
             let max_lbl_w = (col_w - 4.0).max(24.0);
+            let floor_sz = theme.sp(if is_tight { 6.8 } else { 7.8 });
             let (disp, fitted_st) =
-                fit_hud_single_line(text, step.label, base_st, max_lbl_w, theme.sp(7.8));
+                fit_hud_single_line(text, step.label, base_st, max_lbl_w, floor_sz);
             let (lw, lh) = text.measure(&disp, fitted_st, None);
             max_lbl_h = max_lbl_h.max(lh);
             let lx = (centers[i] - lw * 0.5).clamp(rect.x, (rect.right() - lw).max(rect.x));

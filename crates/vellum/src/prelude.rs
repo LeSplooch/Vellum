@@ -67,6 +67,7 @@ pub use vellum_widgets::{
     draw_dialog, draw_dialog_animated, draw_divider, draw_dropdown_menu, draw_dropdown_trigger,
     draw_empty_state, draw_error_state, draw_focus_ring, draw_freshness_badge,
     draw_horizontal_bar_chart, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge,
+    draw_hud_badge_fitted,
     draw_hud_brackets, draw_hud_button, draw_hud_button_anim, draw_hud_callout,
     draw_hud_chip_strip, draw_hud_drawer, draw_hud_kbd, draw_hud_meter, draw_hud_panel,
     draw_hud_panel_begin, draw_hud_panel_end, draw_hud_reactor, draw_hud_scrollbar,

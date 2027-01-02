@@ -242,6 +242,16 @@ pub fn draw_command_palette(
     shell.top = shell.top.with_alpha(1.0);
     shell.bottom = shell.bottom.with_alpha(1.0);
     let radius = theme.radii.modal.min(18.0);
+    let (shell_border_w, shell_border_col) = if theme.scheme.is_high_contrast() {
+        (2.0, shell.border_color.with_alpha(1.0))
+    } else if shell.border_color.a > 0.001 {
+        (
+            shell.border_width.max(1.0),
+            shell.border_color.with_alpha(shell.border_color.a.max(0.45)),
+        )
+    } else {
+        (0.0, vellum_core::Color::TRANSPARENT)
+    };
     dl.rect_shadow(
         panel_r,
         radius,
@@ -254,16 +264,8 @@ pub fn draw_command_palette(
         0.0,
         shell.sheen_alpha,
         0.0,
-        if theme.scheme.is_high_contrast() {
-            2.0
-        } else {
-            1.0
-        },
-        shell.border_color.with_alpha(if theme.scheme.is_high_contrast() {
-            1.0
-        } else {
-            shell.border_color.a.max(0.45)
-        }),
+        shell_border_w,
+        shell_border_col,
         false,
     );
 
@@ -353,7 +355,8 @@ pub fn draw_command_palette(
                 CoreIcon::Search,
                 "No matching commands",
                 "Try a room number, mood name, or action keyword.",
-            ),
+            )
+            .without_panel(),
             false,
         );
     } else {

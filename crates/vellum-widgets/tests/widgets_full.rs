@@ -1532,3 +1532,94 @@ fn formidable_primitives_states_typography_and_command_palette() {
         .expect("headless render of formidable primitives");
     assert_eq!(rgba.len(), 1280 * 800 * 4);
 }
+
+#[test]
+fn empty_state_without_panel_velvet_palette_borderless_and_fitted_hud_badge() {
+    use vellum_widgets::{
+        CommandPaletteItem, CommandPaletteState, EmptyStateConfig, draw_command_palette,
+        draw_empty_state, draw_hud_badge_fitted,
+    };
+
+    let mut text = test_text_engine();
+    let mut atlas = TextureAtlas::new(512, 512);
+    let icons = IconRegistry::new();
+    let velvet = Theme::velvet_dark();
+    let vp = Rect::new(0.0, 0.0, 960.0, 640.0);
+
+    // 1. EmptyStateConfig::without_panel() omits outer Z1Pane panel while drawing CTA.
+    let mut dl_empty = DrawList::new(vp.w, vp.h, 1.0);
+    let r = Rect::new(40.0, 40.0, 360.0, 220.0);
+    let btn = draw_empty_state(
+        &mut dl_empty,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &velvet,
+        r,
+        &EmptyStateConfig::new(CoreIcon::Info, "Nothing here", "Create an item to begin.")
+            .with_action("Create")
+            .without_panel(),
+        false,
+    );
+    assert!(!btn.is_empty());
+    assert!(
+        !dl_empty
+            .sdf_cmds
+            .iter()
+            .any(|s| (s.rect[2] - r.w).abs() < 1.0 && (s.rect[3] - r.h).abs() < 1.0),
+        "without_panel() must not emit an outer Z1Pane SDF panel matching rect"
+    );
+
+    // 2. CommandPalette on borderless Velvet Dark keeps border_width == 0.0 and alpha == 1.0.
+    let items = vec![CommandPaletteItem::new("a", "Jump to #corner", "NAV")];
+    let mut state = CommandPaletteState::new();
+    state.open(&items);
+    let mut dl_pal = DrawList::new(vp.w, vp.h, 1.0);
+    let pal_layout = draw_command_palette(
+        &mut dl_pal,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &velvet,
+        vp,
+        &items,
+        &mut state,
+        Point::ZERO,
+        0.016,
+    );
+    let shell_cmd = dl_pal
+        .sdf_cmds
+        .iter()
+        .find(|s| {
+            (s.rect[2] - pal_layout.panel_rect.w).abs() < 1.0
+                && (s.rect[3] - pal_layout.panel_rect.h).abs() < 1.0
+        })
+        .expect("expected command palette shell SDF command");
+    assert!(shell_cmd.color_top[3] >= 0.999, "palette shell must stay opaque");
+    assert!(
+        shell_cmd.sheen_params[2] <= 0.001,
+        "borderless Velvet Dark palette shell must not synthesize a dark border (got {})",
+        shell_cmd.sheen_params[2]
+    );
+
+    // 3. draw_hud_badge_fitted clamps badge width cleanly within max_width.
+    let jarvis = Theme::jarvis_calm();
+    let mut dl_hud = DrawList::new(vp.w, vp.h, 1.0);
+    let fitted = draw_hud_badge_fitted(
+        &mut dl_hud,
+        &mut text,
+        &mut atlas,
+        &icons,
+        &jarvis,
+        Point::new(20.0, 20.0),
+        "cp-pend-101 · NEEDS GREENLIGHT EXTENDED",
+        jarvis.palette.warning,
+        None,
+        140.0,
+    );
+    assert!(
+        fitted.w <= 140.01,
+        "fitted HUD badge must not exceed max_width=140.0 (got {})",
+        fitted.w
+    );
+}

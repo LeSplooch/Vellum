@@ -20,6 +20,7 @@ pub struct EmptyStateConfig<'a> {
     pub title: &'a str,
     pub body: &'a str,
     pub action_label: Option<&'a str>,
+    pub draw_panel: bool,
 }
 
 impl<'a> EmptyStateConfig<'a> {
@@ -29,11 +30,19 @@ impl<'a> EmptyStateConfig<'a> {
             title,
             body,
             action_label: None,
+            draw_panel: true,
         }
     }
 
     pub const fn with_action(mut self, label: &'a str) -> Self {
         self.action_label = Some(label);
+        self
+    }
+
+    /// Renders only the centered emblem, copy, and optional action without drawing a surrounding
+    /// `Z1Pane` panel (avoids nested cards inside existing wells, modals, or elevated shells).
+    pub const fn without_panel(mut self) -> Self {
+        self.draw_panel = false;
         self
     }
 }
@@ -55,14 +64,21 @@ pub fn draw_empty_state(
         return Rect::ZERO;
     }
 
-    draw_panel(dl, theme, rect, Elevation::Z1Pane);
+    if config.draw_panel {
+        draw_panel(dl, theme, rect, Elevation::Z1Pane);
+    }
 
+    let surface_bg = if config.draw_panel {
+        theme.palette.pane
+    } else {
+        theme.palette.card
+    };
     let inner_w = (rect.w - 36.0).min(PROSE_MAX_MEASURE_DP.min(380.0)).max(80.0);
     let cx = rect.center().x;
 
     let icon_well_sz = 44.0_f32.min((rect.h * 0.24).max(32.0));
     let title_st = style_h3(theme, Some(theme.palette.ink_strong));
-    let body_st = style_body_sm(theme, Some(theme.readable_muted(theme.palette.pane)));
+    let body_st = style_body_sm(theme, Some(theme.readable_muted(surface_bg)));
     let (tw, th) = text.measure(config.title, title_st, Some(inner_w));
     let (bw, bh) = if config.body.is_empty() {
         (0.0, 0.0)
@@ -202,8 +218,14 @@ pub fn draw_error_state(
         danger_fg.with_alpha(if theme.scheme.is_high_contrast() { 0.95 } else { 0.55 }),
     );
     // Semantic left accent strip reinforces severity alongside the icon.
+    let strip_inset = (theme.radii.card * 0.65).clamp(8.0, (rect.h * 0.35).max(8.0));
     dl.rect_rounded(
-        Rect::new(rect.x, rect.y + 8.0, 3.0, (rect.h - 16.0).max(4.0)),
+        Rect::new(
+            rect.x + 1.0,
+            rect.y + strip_inset,
+            3.0,
+            (rect.h - strip_inset * 2.0).max(4.0),
+        ),
         1.5,
         danger_fg,
     );
