@@ -9,9 +9,11 @@ members = [
     "crates/vellum-render",
     "crates/vellum-text",
     "crates/vellum-widgets",
+    "crates/vellum-devtools",
     "crates/vellum-app",
     "crates/vellum-test",
     "crates/vellum",
+    "crates/vellum-mcp",
 ]
 exclude = ["web"]
 
@@ -41,6 +43,7 @@ vellum-platform = { path = "crates/vellum-platform", default-features = false }
 vellum-render = { path = "crates/vellum-render" }
 vellum-text = { path = "crates/vellum-text" }
 vellum-widgets = { path = "crates/vellum-widgets" }
+vellum-devtools = { path = "crates/vellum-devtools" }
 vellum-app = { path = "crates/vellum-app" }
 vellum-test = { path = "crates/vellum-test" }
 vellum = { path = "crates/vellum" }

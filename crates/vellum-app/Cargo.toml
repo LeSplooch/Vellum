@@ -6,11 +6,17 @@ license.workspace = true
 repository.workspace = true
 description = "Platform-hardened application lifecycle, GPU backend recovery, startup focus guard, telemetry, inset merging, and input translation core for Vellum"
 
+[features]
+default = ["devtools"]
+devtools = ["dep:vellum-devtools"]
+
 [dependencies]
 pollster = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 vellum-anim = { workspace = true }
 vellum-core = { workspace = true }
+vellum-devtools = { workspace = true, optional = true }
 vellum-platform = { workspace = true, features = ["clipboard", "dialogs", "notifications", "tray"] }
 vellum-render = { workspace = true }
 vellum-text = { workspace = true }

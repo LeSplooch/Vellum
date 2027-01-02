@@ -1,0 +1,19 @@
+[package]
+name = "vellum-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "100% safe-Rust cross-platform MCP server, CLI, headless GPU sandbox, and AI agent setup tool for Vellum"
+
+[[bin]]
+name = "vellum-mcp"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+vellum = { workspace = true, features = ["app", "showcase"] }
+vellum-devtools = { workspace = true, features = ["shader-check"] }

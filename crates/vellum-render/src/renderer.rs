@@ -1345,9 +1345,20 @@ impl Renderer {
             let unpadded = (width * 4) as usize;
             let padded = cache.padded_bytes_per_row as usize;
             let mut out = Vec::with_capacity(unpadded * height as usize);
+            let is_bgra = matches!(
+                self.format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+            );
             for row in 0..height as usize {
                 let start = row * padded;
-                out.extend_from_slice(&mapped[start..start + unpadded]);
+                let row_slice = &mapped[start..start + unpadded];
+                if is_bgra {
+                    for px in row_slice.as_chunks::<4>().0 {
+                        out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                    }
+                } else {
+                    out.extend_from_slice(row_slice);
+                }
             }
             drop(mapped);
             cache.staging.unmap();

@@ -760,10 +760,107 @@ impl VellumApp for TacticalHudApp {
         // 4. Particles rendered on top in painter's Z-order
         draw_particles(ctx.draw, &self.particles, Some(safe));
 
+        // 5. Semantic A11y tree for screen readers & Vellum DevTools/MCP
+        for (i, &name) in MOOD_NAMES.iter().enumerate() {
+            if !self.mood_rects[i].is_empty() {
+                ctx.a11y.push(
+                    A11yNode::new(
+                        FocusId::from_pair("hud_mood", name),
+                        A11yRole::Button,
+                        name,
+                        self.mood_rects[i],
+                    )
+                    .with_checked(self.mood_idx == i),
+                );
+            }
+        }
+        if !self.toggle_rect.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("hud:toggle_animate"),
+                    A11yRole::Toggle,
+                    if self.animate { "LIVE FX" } else { "IDLE 0-FPS" },
+                    self.toggle_rect,
+                )
+                .with_checked(self.animate),
+            );
+        }
+        if !self.ping_rect.is_empty() {
+            ctx.a11y.push(A11yNode::new(
+                FocusId::from_str("hud:ping_reactor"),
+                A11yRole::Button,
+                "PING",
+                self.ping_rect,
+            ));
+        }
+        if !self.reactor_rect.is_empty() {
+            ctx.a11y.push(A11yNode::new(
+                FocusId::from_str("hud:reactor"),
+                A11yRole::Region,
+                "Orbital Radar Reactor",
+                self.reactor_rect,
+            ));
+        }
+
         if any_hover || self.reactor_rect.contains(self.pointer.x, self.pointer.y) {
             ctx.set_cursor(CursorKind::Pointer);
         }
         let _ = TAU;
+    }
+
+    fn devtools_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "app": "TacticalHudApp",
+            "mood": MOOD_NAMES[self.mood_idx % 4],
+            "mood_idx": self.mood_idx,
+            "animate": self.animate,
+            "ping_count": self.ping_count,
+            "selected_row": self.selected_row,
+            "total_feed_rows": ROW_COUNT,
+        }))
+    }
+
+    fn on_devtools_command(
+        &mut self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match command {
+            "set_mood" => {
+                let idx = if let Some(n) = args.get("index").and_then(|v| v.as_u64()) {
+                    (n as usize) % 4
+                } else if let Some(s) = args.get("mood").and_then(|v| v.as_str()) {
+                    match s.trim().to_ascii_uppercase().as_str() {
+                        "OVERDRIVE" => 0,
+                        "CALM" => 1,
+                        "AI_ACTIVE" => 2,
+                        "ELEVATED" => 3,
+                        other => {
+                            return Err(format!(
+                                "Unknown mood '{other}'. Valid: OVERDRIVE, CALM, AI_ACTIVE, ELEVATED"
+                            ));
+                        }
+                    }
+                } else {
+                    return Err("set_mood requires `mood` or `index`".into());
+                };
+                self.select_mood(idx);
+                self.theme_blend = 1.0;
+                Ok(serde_json::json!({ "mood": MOOD_NAMES[idx], "mood_idx": idx }))
+            }
+            "ping" => {
+                let c = self.reactor_rect.center();
+                self.trigger_ping(c, false);
+                Ok(serde_json::json!({ "ping_count": self.ping_count }))
+            }
+            "toggle_animate" => {
+                self.animate = !self.animate;
+                Ok(serde_json::json!({ "animate": self.animate }))
+            }
+            other => Err(format!(
+                "Unknown TacticalHudApp command '{other}'. Supported: set_mood, ping, toggle_animate"
+            )),
+        }
     }
 }
 

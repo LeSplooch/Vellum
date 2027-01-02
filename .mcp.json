@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "vellum": {
+      "command": "vellum-mcp",
+      "args": ["serve"]
+    }
+  }
+}

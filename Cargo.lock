@@ -4668,9 +4668,11 @@ name = "vellum"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "serde_json",
  "vellum-anim",
  "vellum-app",
  "vellum-core",
+ "vellum-devtools",
  "vellum-layout",
  "vellum-platform",
  "vellum-render",
@@ -4701,6 +4703,7 @@ dependencies = [
  "smithay-client-toolkit",
  "vellum-anim",
  "vellum-core",
+ "vellum-devtools",
  "vellum-platform",
  "vellum-render",
  "vellum-text",
@@ -4719,12 +4722,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "vellum-devtools"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "dirs",
+ "getrandom 0.3.4",
+ "hex",
+ "image",
+ "naga",
+ "serde",
+ "serde_json",
+ "vellum-core",
+ "vellum-render",
+ "vellum-text",
+ "vellum-theme",
+]
+
+[[package]]
 name = "vellum-layout"
 version = "0.1.0"
 dependencies = [
  "serde",
  "taffy",
  "vellum-core",
+]
+
+[[package]]
+name = "vellum-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "image",
+ "serde",
+ "serde_json",
+ "vellum",
+ "vellum-devtools",
 ]
 
 [[package]]
@@ -4783,6 +4816,7 @@ name = "vellum-text"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "serde",
  "vellum-core",
  "vellum-render",
 ]

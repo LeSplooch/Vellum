@@ -110,9 +110,9 @@ pub use vellum_platform::{
 
 #[cfg(feature = "app")]
 pub use vellum_app::{
-    AppConfig, AppError, AppUserEvent, BackgroundCtx, EventCtx, FrameCtx, FrameOutput,
-    FrameTelemetrySnapshot, GpuErrorEvent, GpuInitInfo, HeadlessFrameResult, HeadlessRunner,
-    InitCtx, OverlayAnchor, OverlayKeyboardMode, OverlayLayer, OverlayMargins,
+    AppConfig, AppError, AppUserEvent, BackgroundCtx, DevtoolsConfig, EventCtx, FrameCtx,
+    FrameOutput, FrameTelemetrySnapshot, GpuErrorEvent, GpuInitInfo, HeadlessFrameResult,
+    HeadlessRunner, InitCtx, OverlayAnchor, OverlayKeyboardMode, OverlayLayer, OverlayMargins,
     OverlaySurfaceConfig, ResumeTelemetryInfo, VellumApp, WakeProxy, WindowAction,
     WindowActionQueue, WindowId, WindowSpec, run_desktop, run_overlay,
 };

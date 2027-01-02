@@ -1,5 +1,21 @@
 # Working with Vellum (Instructions for AI Agents)
 
+## First step: install Vellum DevTools, MCP & Agent Skills
+
+Do not build, style, or debug Vellum UIs blind. Vellum ships **100% safe-Rust, cross-platform AI DevTools** (`vellum-mcp` + embedded live bridge + bundled Agent Skills) giving you live GPU screenshots with Set-of-Marks overlays, semantic `A11yTree` + rendered text introspection, GPU X-ray picking, automated layout/WCAG/tofu/perf audits, live theme hot-tuning, bidirectional `F12` human-to-AI pinning, repro-to-Rust test generation, and WGSL/WebGL2/Mali shader validation.
+
+Install and verify `vellum-mcp` before making UI or shader changes (if `vellum-mcp` is not already in `PATH` and connected to your harness):
+
+```bash
+cargo install --path crates/vellum-mcp
+vellum-mcp doctor
+vellum-mcp setup --client generic --install-skills <your-skills-dir>
+```
+
+- **MCP server:** `.mcp.json` at the repo root registers `vellum-mcp serve`. Run `vellum-mcp setup --client <claude|codex|antigravity|cursor|t3|generic>` for harness-specific registration commands.
+- **Bundled Agent Skills:** Read [skills/vellum-dev/SKILL.md](skills/vellum-dev/SKILL.md) for the live DevTools workflow and [skills/vellum-ui-qa/SKILL.md](skills/vellum-ui-qa/SKILL.md) before calling UI work done.
+- **Live app loop:** Launch any Vellum app or example with `VELLUM_DEVTOOLS=1` (e.g. `VELLUM_DEVTOOLS=1 cargo run -p vellum --example tactical_hud`) or use `vellum_sessions(action="start_sandbox")` for instant offscreen GPU sandboxes. No MCP in your harness? Run the same commands directly via CLI (`vellum-mcp audit`, `sandbox`, `screenshot`, `shader-check`). See [docs/devtools.md](docs/devtools.md).
+
 ## Upstream framework improvements and fixes
 
 Vellum is free software under **GPLv2+ (`GPL-2.0-or-later`)** so framework improvements stay shared rather than fragmenting across private patches and downstream workarounds.

@@ -13,7 +13,7 @@ Built on `wgpu`, `winit`, `taffy`, and `cosmic-text` — targeting **Linux, Wind
 [![License: GPLv2+](https://img.shields.io/badge/License-GPL--2.0--or--later-FFB22E?style=flat)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024%20Edition-14C8E0?style=flat&logo=rust&logoColor=white)](Cargo.toml)
 
-[**Launch Live Browser Showcase**](https://lesplooch.github.io/Vellum/) · [**Runnable Demo Gallery**](#-runnable-demo-gallery) · [**Quickstart**](#-quickstart) · [**Architecture**](docs/architecture.md) · [**Contributing & AI Agents**](#-contributing--upstreaming-humans--ai-agents)
+[**Launch Live Browser Showcase**](https://lesplooch.github.io/Vellum/) · [**Runnable Demo Gallery**](#-runnable-demo-gallery) · [**AI DevTools & MCP**](docs/devtools.md) · [**Quickstart**](#-quickstart) · [**Architecture**](docs/architecture.md) · [**Contributing & AI Agents**](#-contributing--upstreaming-humans--ai-agents)
 
 <br />
 
@@ -320,21 +320,49 @@ cargo clippy --manifest-path web/Cargo.toml --target wasm32-unknown-unknown -- -
 
 ---
 
+## AI-Native DevTools, MCP Server & Agent Skills (`vellum-mcp`)
+
+> **Using an AI coding agent with Vellum?** Install Vellum's **100% safe-Rust (`#![forbid(unsafe_code)]`), cross-platform** MCP server, CLI, and bundled Agent Skills first — do not build or debug GPU UIs blind!
+
+```bash
+# Install from this repo (or `--git https://github.com/LeSplooch/Vellum vellum-mcp` from downstream apps):
+cargo install --path crates/vellum-mcp
+
+# Verify GPU adapter, built-in WebGL2/Mali shaders, and active sessions:
+vellum-mcp doctor
+
+# Print MCP config for Claude Code / Antigravity / Codex / Cursor / T3 Code & install skills:
+vellum-mcp setup --client generic --install-skills <your-skills-dir>
+
+# Launch any Vellum app with the authenticated live DevTools bridge + F12 HUD enabled:
+VELLUM_DEVTOOLS=1 cargo run -p vellum --example tactical_hud
+```
+
+- **15 MCP Tools + CLI:** Live Set-of-Marks (`#1`, `#2`, …) GPU screenshots, semantic `A11yTree` + zero-instrumentation rendered text capture, GPU X-ray `vellum_pick`, action + state/pixel diffs, automated layout/overlap/tofu/pixel-sampled WCAG 2.1 contrast/perf audits, live theme hot-tuning, multi-viewport responsive sweeps, pixel-diff heatmaps, `F12` human-to-AI element pinning & live AI highlight callouts, human-repro-to-Rust `vellum-test` generation, and `naga` WGSL/WebGL2/Mali `S0032` shader budget checks.
+- **Zero-config discovery:** [`.mcp.json`](.mcp.json) registers `vellum-mcp serve` at the repo root, and [`skills/vellum-dev/SKILL.md`](skills/vellum-dev/SKILL.md) + [`skills/vellum-ui-qa/SKILL.md`](skills/vellum-ui-qa/SKILL.md) ship both in-repo and embedded inside `vellum-mcp`. See [`docs/devtools.md`](docs/devtools.md).
+
+---
+
 ## Contributing & Upstreaming (Humans & AI Agents)
 
 Contributions are welcome at <https://github.com/LeSplooch/Vellum>. Vellum is built to evolve through shared upstream fixes and reusable primitives rather than scattered downstream workarounds.
 
 - **Working in Vellum directly:** Read [`CONTRIBUTING.md`](CONTRIBUTING.md) (and [`AGENTS.md`](AGENTS.md) / `CLAUDE.md` / `GEMINI.md` for AI coding agents). Keep framework crates 100% app-agnostic and verify the workspace, Clippy, and WASM checks pass before opening a PR.
-- **Using Vellum from a downstream app with AI agents:** Drop this snippet into your application's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` so agents automatically upstream reusable Vellum fixes and widgets rather than burying local workarounds:
+- **Using Vellum from a downstream app with AI agents:** Drop this snippet into your application's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` so agents install Vellum's MCP/DevTools tooling first and upstream reusable framework fixes cleanly:
 
 ```markdown
-## Vellum dependency — upstream framework fixes
-When fixing a bug or adding a reusable widget, shader/FX mode, theme token, or
-platform capability in Vellum (`https://github.com/LeSplooch/Vellum`), implement
-it cleanly in Vellum (free of app-specific names, domain logic, or secrets),
-verify with `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`,
-and ask for confirmation to open an upstream pull request rather than leaving
-local workarounds in downstream code.
+## Vellum tooling & upstream framework fixes
+- **Install Vellum DevTools & MCP first** (if `vellum-mcp` is missing):
+  `cargo install --git https://github.com/LeSplooch/Vellum vellum-mcp && vellum-mcp doctor`
+  Register `vellum-mcp serve` (`vellum-mcp setup --client generic --install-skills <skills-dir>`)
+  and run live apps with `VELLUM_DEVTOOLS=1` for screenshots, WCAG/layout/tofu audits,
+  GPU X-ray picking, `F12` human pins, and WGSL/WebGL2 shader budget checks.
+- **Upstream framework improvements:** When fixing a bug or adding a reusable widget,
+  shader/FX mode, theme token, or platform capability in Vellum
+  (`https://github.com/LeSplooch/Vellum`), implement it cleanly in Vellum (free of
+  app-specific names, domain logic, or secrets), verify with `cargo test --workspace`
+  and `cargo clippy --workspace --all-targets -- -D warnings`, and ask for confirmation
+  to open an upstream pull request rather than leaving local workarounds in downstream code.
 ```
 
 ---

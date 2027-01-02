@@ -22,8 +22,8 @@ use vellum_render::{AtlasEntry, DrawList, GlyphKey, TextureAtlas};
 
 use crate::font_config::{FontConfig, FontFaceBytes, FontRegistry, FontSlotOverrides};
 use crate::layout_hit::{
-    MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect, TextCacheStats,
-    TextHighlight, TextStyle, VisualLineHit,
+    CapturedTextSpan, MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect,
+    TextCacheStats, TextHighlight, TextStyle, VisualLineHit,
 };
 use crate::sprites::{InlineSpriteState, SpriteAsset, split_emoji_spans};
 
@@ -184,6 +184,7 @@ struct CachedShapedRun {
     sprite_slots: Vec<CachedSpriteSlot>,
     lines: Vec<CachedLineMetrics>,
     single_line: bool,
+    had_tofu: bool,
     last_used_gen: u64,
 }
 
@@ -651,6 +652,8 @@ pub struct TextEngine {
     sprites: InlineSpriteState,
     font_overrides: FontSlotOverrides,
     hot_path_clone_count: u64,
+    capture_enabled: bool,
+    captured_spans: Vec<CapturedTextSpan>,
 }
 
 impl Default for TextEngine {
@@ -668,7 +671,76 @@ impl TextEngine {
             sprites: InlineSpriteState::new(),
             font_overrides: FontSlotOverrides::new(),
             hot_path_clone_count: 0,
+            capture_enabled: false,
+            captured_spans: Vec::new(),
         }
+    }
+
+    /// Enables or disables opt-in per-frame [`CapturedTextSpan`] recording for DevTools
+    /// inspection, text-target clicking, and automated WCAG/truncation/tofu audits.
+    ///
+    /// Disabled by default (zero runtime allocation overhead when off).
+    #[inline]
+    pub fn set_capture_enabled(&mut self, enabled: bool) {
+        self.capture_enabled = enabled;
+        if !enabled {
+            self.captured_spans.clear();
+        }
+    }
+
+    /// Returns `true` when per-frame text span capture is active.
+    #[inline]
+    pub const fn is_capture_enabled(&self) -> bool {
+        self.capture_enabled
+    }
+
+    /// Clears captured spans for the start of a new frame while retaining buffer capacity.
+    #[inline]
+    pub fn clear_captured_spans(&mut self) {
+        self.captured_spans.clear();
+    }
+
+    /// Borrows all [`CapturedTextSpan`]s recorded during the current/last captured frame.
+    #[inline]
+    pub fn captured_spans(&self) -> &[CapturedTextSpan] {
+        &self.captured_spans
+    }
+
+    /// Takes ownership of the captured spans while resetting the internal buffer.
+    #[inline]
+    pub fn take_captured_spans(&mut self) -> Vec<CapturedTextSpan> {
+        std::mem::take(&mut self.captured_spans)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_captured_span(
+        &mut self,
+        text: &str,
+        bounds: Rect,
+        clip_rect: Rect,
+        style: TextStyle,
+        had_tofu: bool,
+        wrapped: bool,
+        truncated: bool,
+    ) {
+        let clipped = bounds.x < clip_rect.x - 0.5
+            || bounds.y < clip_rect.y - 0.5
+            || bounds.right() > clip_rect.right() + 0.5
+            || bounds.bottom() > clip_rect.bottom() + 0.5;
+        self.captured_spans.push(CapturedTextSpan {
+            text: text.to_string(),
+            bounds,
+            clip_rect,
+            clipped,
+            font_size: style.effective_size(),
+            weight: style.weight,
+            italic: style.italic || style.family == crate::font_config::FontFamily::SerifItalic,
+            family: font_family_name(style.family),
+            color: style.color,
+            had_tofu,
+            wrapped,
+            truncated,
+        });
     }
 
     /// Returns the active scoped [`FontSlotOverrides`].
@@ -1517,7 +1589,14 @@ impl TextEngine {
             return (0.0, lh);
         }
         let truncated = self.truncate_to_width(text, style, max_width, ellipsis);
-        self.draw(list, atlas, &truncated, x, y, None, style)
+        let was_truncated = truncated != text;
+        let ret = self.draw(list, atlas, &truncated, x, y, None, style);
+        if self.capture_enabled && was_truncated
+            && let Some(last) = self.captured_spans.last_mut()
+        {
+            last.truncated = true;
+        }
+        ret
     }
 
     /// Draws wrapped text (`Wrap::WordOrGlyph`) with per-span foreground color, rounded
@@ -1656,6 +1735,7 @@ impl TextEngine {
             color: Color,
         }
         let mut pending: Vec<HighlightGlyph> = Vec::with_capacity(text.len());
+        let mut had_tofu = false;
         for run in self.rasterizer.scratch_buffer.layout_runs() {
             let base = line_byte_offsets.get(run.line_i).copied().unwrap_or(0);
             let line_y_px = run.line_y.round();
@@ -1665,6 +1745,9 @@ impl TextEngine {
                 width_px: (run.line_w + extra_ls).max(0.0),
             });
             for (gi, glyph) in run.glyphs.iter().enumerate() {
+                if glyph.glyph_id == 0 {
+                    had_tofu = true;
+                }
                 let gs = base + glyph.start;
                 let ge = base + glyph.end;
                 let mut g_color = style.color;
@@ -1734,6 +1817,17 @@ impl TextEngine {
         for (bar_rect, bar_col) in underline_bars {
             list.rect(bar_rect, bar_col);
         }
+        if self.capture_enabled {
+            self.record_captured_span(
+                text,
+                Rect::new(x, y, max_w, total_h),
+                clip,
+                style,
+                had_tofu,
+                true,
+                false,
+            );
+        }
         (max_w, total_h)
     }
 
@@ -1787,9 +1881,9 @@ impl TextEngine {
             wrap,
             sprites_epoch,
         ) {
-            let (bounds, ret) = {
+            let (bounds, ret, had_tofu) = {
                 let hit = &self.caches.shaped_cache[&hk];
-                (hit.logical_bounds_at(x, y), (hit.max_w, hit.total_h))
+                (hit.logical_bounds_at(x, y), (hit.max_w, hit.total_h), hit.had_tofu)
             };
             // Tier 2 Clip-Rect Early Culling against exact cached glyph envelope!
             if !bounds.intersects(clip) {
@@ -1814,6 +1908,17 @@ impl TextEngine {
             );
             self.caches.stats.glyph_hits += gh;
             self.caches.stats.glyph_misses += gm;
+            if self.capture_enabled {
+                self.record_captured_span(
+                    text,
+                    Rect::new(x, y, ret.0, ret.1),
+                    clip,
+                    style,
+                    had_tofu,
+                    max_width.is_some(),
+                    false,
+                );
+            }
             return ret;
         }
 
@@ -1918,6 +2023,7 @@ impl TextEngine {
         let mut total_h = 0.0f32;
         let mut last_line_w = 0.0f32;
         let mut lines = 0usize;
+        let mut had_tofu = false;
 
         for run in self.rasterizer.scratch_buffer.layout_runs() {
             lines += 1;
@@ -1978,6 +2084,10 @@ impl TextEngine {
                 } else {
                     CachedSpriteRef::None
                 };
+
+                if glyph.glyph_id == 0 && sprite == CachedSpriteRef::None {
+                    had_tofu = true;
+                }
 
                 items.push(ShapedGlyphItem {
                     cache_key: physical.cache_key,
@@ -2149,6 +2259,7 @@ impl TextEngine {
                             sprite_slots: sprite_slots.clone(),
                             lines: cached_lines.clone(),
                             single_line: true,
+                            had_tofu,
                             last_used_gen: self.caches.cache_gen,
                         },
                     );
@@ -2170,6 +2281,7 @@ impl TextEngine {
                         sprite_slots,
                         lines: cached_lines,
                         single_line,
+                        had_tofu,
                         last_used_gen: self.caches.cache_gen,
                     },
                 );
@@ -2190,7 +2302,31 @@ impl TextEngine {
             single_line,
         );
 
+        if self.capture_enabled {
+            self.record_captured_span(
+                text,
+                Rect::new(x, y, ret.0, ret.1),
+                clip,
+                style,
+                had_tofu,
+                max_width.is_some(),
+                false,
+            );
+        }
+
         ret
+    }
+}
+
+fn font_family_name(family: crate::font_config::FontFamily) -> String {
+    match family {
+        crate::font_config::FontFamily::Sans => String::from("sans"),
+        crate::font_config::FontFamily::Display => String::from("display"),
+        crate::font_config::FontFamily::Serif => String::from("serif"),
+        crate::font_config::FontFamily::SerifItalic => String::from("serif-italic"),
+        crate::font_config::FontFamily::Mono => String::from("mono"),
+        crate::font_config::FontFamily::Hand => String::from("hand"),
+        crate::font_config::FontFamily::Custom(name) => name.to_string(),
     }
 }
 

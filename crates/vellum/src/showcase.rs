@@ -1562,6 +1562,56 @@ impl VellumApp for GalleryApp {
             );
         }
 
+        // Register semantic accessibility tree for screen readers & Vellum DevTools/MCP
+        for (i, preset) in GalleryThemePreset::ALL.iter().enumerate() {
+            let r = self.hits.theme_cards[i];
+            if !r.is_empty() {
+                ctx.a11y.push(
+                    A11yNode::new(
+                        FocusId::from_pair("gallery_theme", preset.label()),
+                        A11yRole::Button,
+                        preset.label(),
+                        r,
+                    )
+                    .with_checked(self.active_preset() == Some(*preset)),
+                );
+            }
+        }
+        if !self.hits.dropdown_trigger.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("gallery:pipeline_dropdown"),
+                    A11yRole::Button,
+                    "Pipeline Selector",
+                    self.hits.dropdown_trigger,
+                )
+                .with_expanded(self.dropdown_state.open),
+            );
+        }
+        if !self.hits.slider.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("gallery:slider"),
+                    A11yRole::Slider,
+                    "Intensity Slider",
+                    self.hits.slider,
+                )
+                .with_value(format!("{:.2}", self.slider_state.value)),
+            );
+        }
+        if !self.hits.single_input.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("gallery:single_input"),
+                    A11yRole::TextInput,
+                    "Single-line Input",
+                    self.hits.single_input,
+                )
+                .with_value(self.single_input.value.clone())
+                .with_focused(self.single_input.focused),
+            );
+        }
+
         // Interactive cursor feedback
         if self.hits.single_input.contains_point(self.pointer)
             || self.hits.multi_input.contains_point(self.pointer)
@@ -1576,6 +1626,59 @@ impl VellumApp for GalleryApp {
             || self.hits.dropdown_trigger.contains_point(self.pointer)
         {
             ctx.set_cursor(CursorKind::Pointer);
+        }
+    }
+
+    fn devtools_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "app": "GalleryApp",
+            "active_preset": self.active_preset().map(|p| p.label()),
+            "active_tab": self.tab_state.active_index,
+            "slider_value": self.slider_state.value,
+            "dropdown_open": self.dropdown_state.open,
+            "virtual_rows": self.virtual_row_count(),
+            "single_input_text": self.single_input.value,
+        }))
+    }
+
+    fn on_devtools_command(
+        &mut self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match command {
+            "set_preset" => {
+                let name = args
+                    .get("preset")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "set_preset requires string `preset`".to_string())?;
+                let preset = match name.to_ascii_lowercase().replace('-', "_").as_str() {
+                    "velvet" | "velvet_dark" => GalleryThemePreset::VelvetDark,
+                    "daylight" | "daylight_paper" | "light" => GalleryThemePreset::DaylightPaper,
+                    "obsidian" | "obsidian_studio" => GalleryThemePreset::ObsidianStudio,
+                    "high_contrast" | "hc" => GalleryThemePreset::HighContrast,
+                    other => {
+                        return Err(format!(
+                            "Unknown GalleryApp preset '{other}'. Valid: velvet_dark, daylight_paper, obsidian_studio, high_contrast"
+                        ));
+                    }
+                };
+                self.set_theme_preset(preset);
+                self.theme_blend = 1.0;
+                Ok(serde_json::json!({ "preset": preset.label() }))
+            }
+            "set_tab" => {
+                let idx = args
+                    .get("index")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| "set_tab requires integer `index`".to_string())?
+                    as usize;
+                self.tab_state.active_index = idx.min(self.tabs.len().saturating_sub(1));
+                Ok(serde_json::json!({ "active_tab": self.tab_state.active_index }))
+            }
+            other => Err(format!(
+                "Unknown GalleryApp command '{other}'. Supported: set_preset, set_tab"
+            )),
         }
     }
 }
@@ -2792,6 +2895,86 @@ impl VellumApp for StudioMixerApp {
                 db_spec,
             );
         }
+
+        // Semantic accessibility tree for transport controls and master slider
+        if !self.hits.play_btn.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("mixer:play"),
+                    A11yRole::Button,
+                    if self.playing { "Pause" } else { "Play" },
+                    self.hits.play_btn,
+                )
+                .with_checked(self.playing),
+            );
+        }
+        if !self.hits.stop_btn.is_empty() {
+            ctx.a11y.push(A11yNode::new(
+                FocusId::from_str("mixer:stop"),
+                A11yRole::Button,
+                "Stop",
+                self.hits.stop_btn,
+            ));
+        }
+        if !self.hits.loop_btn.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("mixer:loop"),
+                    A11yRole::Toggle,
+                    "Loop",
+                    self.hits.loop_btn,
+                )
+                .with_checked(self.looping),
+            );
+        }
+        if !self.hits.master_slider.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("mixer:master_fader"),
+                    A11yRole::Slider,
+                    "Master Fader",
+                    self.hits.master_slider,
+                )
+                .with_value(format!("{:.2}", self.master_fader.value)),
+            );
+        }
+    }
+
+    fn devtools_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "app": "StudioMixerApp",
+            "playing": self.playing,
+            "looping": self.looping,
+            "bpm": self.bpm,
+            "transport_secs": self.transport_secs,
+            "master_fader": self.master_fader.value,
+            "channels": self.channels.len(),
+        }))
+    }
+
+    fn on_devtools_command(
+        &mut self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match command {
+            "toggle_play" => {
+                self.playing = !self.playing;
+                Ok(serde_json::json!({ "playing": self.playing }))
+            }
+            "set_bpm" => {
+                let bpm = args
+                    .get("bpm")
+                    .and_then(|v| v.as_f64())
+                    .ok_or_else(|| "set_bpm requires numeric `bpm`".to_string())?
+                    as f32;
+                self.bpm = bpm.clamp(40.0, 240.0);
+                Ok(serde_json::json!({ "bpm": self.bpm }))
+            }
+            other => Err(format!(
+                "Unknown StudioMixerApp command '{other}'. Supported: toggle_play, set_bpm"
+            )),
+        }
     }
 }
 
@@ -3653,6 +3836,31 @@ impl VellumApp for DashboardApp {
             );
         }
 
+        // Semantic accessibility tree for Dashboard filters & controls
+        if !self.hits.search_rect.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("dashboard:search"),
+                    A11yRole::TextInput,
+                    "Filter Services",
+                    self.hits.search_rect,
+                )
+                .with_value(self.search_input.value.clone())
+                .with_focused(self.search_input.focused),
+            );
+        }
+        if !self.hits.range_trigger.is_empty() {
+            ctx.a11y.push(
+                A11yNode::new(
+                    FocusId::from_str("dashboard:time_range"),
+                    A11yRole::Button,
+                    "Time Range",
+                    self.hits.range_trigger,
+                )
+                .with_expanded(self.range_state.open),
+            );
+        }
+
         // Cursor affordance
         if self.split_state.dragging || self.split_state.hovered {
             ctx.set_cursor(CursorKind::ResizeH);
@@ -3662,6 +3870,40 @@ impl VellumApp for DashboardApp {
             || self.hits.col_headers.iter().any(|(_, r)| r.contains_point(self.pointer))
         {
             ctx.set_cursor(CursorKind::Pointer);
+        }
+    }
+
+    fn devtools_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "app": "DashboardApp",
+            "total_rows": self.total_row_count(),
+            "filtered_rows": self.filtered_row_count(),
+            "search_query": self.search_input.value,
+            "active_tab": self.tab_state.active_index,
+            "time_range_open": self.range_state.open,
+        }))
+    }
+
+    fn on_devtools_command(
+        &mut self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match command {
+            "set_search" => {
+                let q = args
+                    .get("query")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                self.set_search_query(q);
+                Ok(serde_json::json!({
+                    "search_query": q,
+                    "filtered_rows": self.filtered_row_count(),
+                }))
+            }
+            other => Err(format!(
+                "Unknown DashboardApp command '{other}'. Supported: set_search"
+            )),
         }
     }
 }

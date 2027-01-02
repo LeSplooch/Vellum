@@ -7,5 +7,6 @@ repository.workspace = true
 
 [dependencies]
 cosmic-text = { workspace = true }
+serde = { workspace = true }
 vellum-core = { workspace = true }
 vellum-render = { workspace = true }

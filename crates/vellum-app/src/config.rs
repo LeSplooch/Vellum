@@ -52,6 +52,11 @@ pub struct AppConfig {
     /// Pluggable font discovery, bundled face, and fallback configuration for [`vellum_text::TextEngine`].
     #[serde(skip)]
     pub font_config: FontConfig,
+    /// Embedded Vellum DevTools & MCP live bridge configuration (off by default unless
+    /// explicitly enabled or `VELLUM_DEVTOOLS=1` is set in the environment).
+    #[cfg(feature = "devtools")]
+    #[serde(default)]
+    pub devtools: vellum_devtools::DevtoolsConfig,
 }
 
 fn font_config_eq(a: &FontConfig, b: &FontConfig) -> bool {
@@ -95,6 +100,16 @@ impl PartialEq for AppConfig {
             && self.continuous_fx_hz == other.continuous_fx_hz
             && self.multi_window == other.multi_window
             && font_config_eq(&self.font_config, &other.font_config)
+            && {
+                #[cfg(feature = "devtools")]
+                {
+                    self.devtools == other.devtools
+                }
+                #[cfg(not(feature = "devtools"))]
+                {
+                    true
+                }
+            }
     }
 }
 
@@ -116,6 +131,8 @@ impl Default for AppConfig {
             continuous_fx_hz: DEFAULT_CONTINUOUS_FX_HZ,
             multi_window: false,
             font_config: FontConfig::default(),
+            #[cfg(feature = "devtools")]
+            devtools: vellum_devtools::DevtoolsConfig::default(),
         }
     }
 }
@@ -220,6 +237,13 @@ impl AppConfig {
     /// Configures font discovery, bundled font faces, and fallbacks for [`vellum_text::TextEngine`].
     pub fn with_font_config(mut self, font_config: FontConfig) -> Self {
         self.font_config = font_config;
+        self
+    }
+
+    /// Configures the embedded authenticated Vellum DevTools loopback bridge & `F12` HUD overlay.
+    #[cfg(feature = "devtools")]
+    pub fn with_devtools(mut self, devtools: vellum_devtools::DevtoolsConfig) -> Self {
+        self.devtools = devtools;
         self
     }
 

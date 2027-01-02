@@ -1,6 +1,7 @@
 //! Typography styling, hit-testing maps, multiline cursor layout, highlight spans,
 //! and cache telemetry types for `vellum-text`.
 
+use serde::{Deserialize, Serialize};
 use vellum_core::{Color, Rect};
 
 use crate::font_config::FontFamily;
@@ -614,6 +615,26 @@ pub struct MultilineCursorLayout {
 pub struct SpanRect {
     pub span_index: usize,
     pub rect: Rect,
+}
+
+/// Opt-in telemetry record captured by [`crate::TextEngine`] during a frame when text
+/// introspection is enabled (e.g., by Vellum DevTools or layout/WCAG audits).
+///
+/// Zero spans are recorded when capture is disabled (the default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CapturedTextSpan {
+    pub text: String,
+    pub bounds: Rect,
+    pub clip_rect: Rect,
+    pub clipped: bool,
+    pub font_size: f32,
+    pub weight: u16,
+    pub italic: bool,
+    pub family: String,
+    pub color: Color,
+    pub had_tofu: bool,
+    pub wrapped: bool,
+    pub truncated: bool,
 }
 
 /// Shaping, glyph rasterization, clip-culling, and eviction counters reported by

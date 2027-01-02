@@ -41,16 +41,21 @@ If you are an AI agent building an application with Vellum — or working inside
 
 ### Snippet for downstream projects
 
-If your project depends on Vellum, drop these lines into your own repository's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` so agents working in your app automatically upstream general framework fixes:
+If your project depends on Vellum, drop these lines into your own repository's `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` so agents install Vellum's MCP/DevTools tooling first and upstream general framework fixes cleanly:
 
 ```markdown
-## Vellum dependency — upstream framework fixes
-When fixing a bug or adding a reusable widget, shader/FX mode, theme token, or
-platform capability in Vellum (`https://github.com/LeSplooch/Vellum`), implement
-it cleanly in Vellum (free of app-specific names, domain logic, or secrets),
-verify with `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`,
-and ask for confirmation to open an upstream pull request rather than leaving
-local workarounds in downstream code.
+## Vellum tooling & upstream framework fixes
+- **Install Vellum DevTools & MCP first** (if `vellum-mcp` is missing):
+  `cargo install --git https://github.com/LeSplooch/Vellum vellum-mcp && vellum-mcp doctor`
+  Register `vellum-mcp serve` in your harness (`vellum-mcp setup --client generic --install-skills <skills-dir>`)
+  and launch the app with `VELLUM_DEVTOOLS=1` for live screenshots, WCAG/layout/tofu audits,
+  GPU X-ray picking, `F12` human pins, and WGSL/WebGL2 shader budget checks.
+- **Upstream framework improvements:** When fixing a bug or adding a reusable widget,
+  shader/FX mode, theme token, or platform capability in Vellum
+  (`https://github.com/LeSplooch/Vellum`), implement it cleanly in Vellum (free of
+  app-specific names, domain logic, or secrets), verify with `cargo test --workspace`
+  and `cargo clippy --workspace --all-targets -- -D warnings`, and ask for confirmation
+  to open an upstream pull request rather than leaving local workarounds in downstream code.
 ```
 
 ## Licensing of contributions

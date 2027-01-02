@@ -538,6 +538,7 @@ pub struct FrameCtx<'a> {
     continuous_fx: bool,
     next_redraw_deadline: Option<Instant>,
     actions: &'a mut WindowActionQueue,
+    devtools_logs: Vec<(String, String)>,
 }
 
 impl<'a> FrameCtx<'a> {
@@ -595,6 +596,7 @@ impl<'a> FrameCtx<'a> {
             continuous_fx: false,
             next_redraw_deadline: None,
             actions,
+            devtools_logs: Vec::new(),
         }
     }
 
@@ -743,6 +745,17 @@ impl<'a> FrameCtx<'a> {
     /// Exposes the underlying [`WindowActionQueue`] for adapter forwarding.
     pub fn actions_mut(&mut self) -> &mut WindowActionQueue {
         self.actions
+    }
+
+    /// Emits a structured log message (`level`: e.g. `"info"`, `"warn"`, `"error"`) into the
+    /// Vellum DevTools bidirectional inbox (`vellum_inbox`). Zero allocation when never called.
+    pub fn devtools_log(&mut self, level: impl Into<String>, message: impl Into<String>) {
+        self.devtools_logs.push((level.into(), message.into()));
+    }
+
+    /// Drains any DevTools log messages emitted during this frame.
+    pub fn take_devtools_logs(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.devtools_logs)
     }
 
     /// Extracts the collected per-frame output state for the host runner.

@@ -1,0 +1,25 @@
+[package]
+name = "vellum-devtools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "100% safe-Rust cross-platform DevTools protocol, authenticated loopback bridge, visual/WCAG/layout auditor, Set-of-Marks annotator, repro-to-Rust codegen, and WGSL/WebGL2 shader checker for Vellum"
+
+[features]
+default = []
+shader-check = ["dep:naga"]
+
+[dependencies]
+base64 = "0.22"
+dirs = "6"
+getrandom = "0.3"
+hex = "0.4"
+image = { workspace = true }
+naga = { version = "25", features = ["wgsl-in", "glsl-out"], optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+vellum-core = { workspace = true }
+vellum-render = { workspace = true }
+vellum-text = { workspace = true }
+vellum-theme = { workspace = true }

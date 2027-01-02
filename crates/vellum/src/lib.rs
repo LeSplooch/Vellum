@@ -36,6 +36,8 @@ pub use vellum_anim as anim;
 #[cfg(feature = "app")]
 pub use vellum_app as app;
 pub use vellum_core as core;
+#[cfg(feature = "devtools")]
+pub use vellum_devtools as devtools;
 pub use vellum_layout as layout;
 #[cfg(feature = "platform")]
 pub use vellum_platform as platform;

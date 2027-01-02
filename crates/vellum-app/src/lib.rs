@@ -22,6 +22,8 @@
 pub mod app_trait;
 pub mod backend;
 pub mod config;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod focus_guard;
 pub mod frame_ctx;
 pub mod insets;
@@ -43,6 +45,10 @@ pub use config::{
     DEFAULT_MIN_SIZE, OverlayAnchor, OverlayKeyboardMode, OverlayLayer, OverlayMargins,
     OverlaySurfaceConfig, WakeProxy, WindowId, WindowSpec,
 };
+#[cfg(feature = "devtools")]
+pub use devtools::{DevtoolsHost, DevtoolsRuntimeView, InterceptOutcome};
+#[cfg(feature = "devtools")]
+pub use vellum_devtools::DevtoolsConfig;
 pub use focus_guard::{
     AndroidUserEventDecision, DELIBERATE_POINTER_MOVE_PX, STARTUP_FOCUS_GUARD_WINDOW,
     StartupFocusGuard, decide_android_user_event, initial_desktop_focus,

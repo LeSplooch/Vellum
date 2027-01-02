@@ -101,4 +101,26 @@ pub trait VellumApp {
     /// Applications can use this hook to clean up auxiliary window state (for example,
     /// docking a popped-out stream back into the main window).
     fn on_window_closed(&mut self, _window_id: WindowId) {}
+
+    /// Optional structured runtime state exposed to Vellum DevTools & MCP (`vellum_inspect`).
+    ///
+    /// Return app-specific JSON (active route, selection IDs, connection status, counts, etc.)
+    /// so AI coding agents and live inspectors can observe internal UI state without scraping pixels.
+    fn devtools_state(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Optional domain command handler invoked by Vellum DevTools & MCP (`vellum_act` / `app_command`).
+    ///
+    /// Ideal for jumping directly to routes, loading fixtures, toggling mock/offline modes,
+    /// or triggering diagnostics during interactive AI-assisted development.
+    fn on_devtools_command(
+        &mut self,
+        command: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err(format!(
+            "DevTools app_command '{command}' is not implemented by this VellumApp"
+        ))
+    }
 }

@@ -22,8 +22,8 @@ pub use font_config::{
     ResolvedFaceAttrs, SYSTEM_COLOR_EMOJI_FAMILIES,
 };
 pub use layout_hit::{
-    MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect, TextCacheStats,
-    TextHighlight, TextStyle, VisualLineHit,
+    CapturedTextSpan, MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect,
+    TextCacheStats, TextHighlight, TextStyle, VisualLineHit,
 };
 pub use sprites::{
     DEFAULT_PUA_SENTINEL_END, DEFAULT_PUA_SENTINEL_START, DEFAULT_SPRITE_FALLBACK, EmojiLookupFn,

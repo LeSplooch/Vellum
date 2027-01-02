@@ -39,6 +39,8 @@ use crate::backend::{
 use crate::config::{
     AppConfig, AppUserEvent, OverlaySurfaceConfig, WakeProxy, WindowId, WindowSpec,
 };
+#[cfg(feature = "devtools")]
+use crate::devtools::{DevtoolsHost, DevtoolsRuntimeView};
 #[cfg(target_os = "android")]
 use crate::focus_guard::{decide_android_user_event, should_accept_android_focus_event};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -348,6 +350,8 @@ pub struct Runner<A: VellumApp> {
     logical_size: Size,
     perf: PerfRing,
     surface_errors: SurfaceErrorTracker,
+    #[cfg(feature = "devtools")]
+    devtools: DevtoolsHost,
     fatal_error: Option<AppError>,
 }
 
@@ -369,6 +373,8 @@ impl<A: VellumApp> Runner<A> {
         let input = InputState::new().with_suppress_pinch(cfg.suppress_pinch_zoom);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let focus_guard = StartupFocusGuard::new(cfg.start_unfocused, now);
+        #[cfg(feature = "devtools")]
+        let devtools = DevtoolsHost::new(cfg.devtools.clone(), cfg.title.clone(), wake.clone());
 
         Self {
             cfg,
@@ -421,6 +427,8 @@ impl<A: VellumApp> Runner<A> {
             logical_size,
             perf: PerfRing::new(now),
             surface_errors: SurfaceErrorTracker::new(),
+            #[cfg(feature = "devtools")]
+            devtools,
             fatal_error: None,
         }
     }
@@ -814,14 +822,17 @@ impl<A: VellumApp> Runner<A> {
             eprintln!(
                 "[vellum-app] reused GPU surface failed ({error_class}): {detail}; re-initializing GPU"
             );
-            self.app.on_gpu_error(&GpuErrorEvent {
+            let ev = GpuErrorEvent {
                 event: "surface_reused_failed",
                 is_error: false,
                 error_class,
                 detail,
                 consecutive_errors: 1,
                 action: "reinit_gpu",
-            });
+            };
+            #[cfg(feature = "devtools")]
+            self.devtools.note_gpu_error(&ev);
+            self.app.on_gpu_error(&ev);
             self.active_surface = None;
             if let Some(old_ctx) = self.gpu_ctx.take() {
                 preserved_cpu = Some((old_ctx.atlas, old_ctx.icons, old_ctx.text));
@@ -1062,6 +1073,8 @@ impl<A: VellumApp> Runner<A> {
                 alpha_mode,
             });
             self.surface_errors.record_success();
+            #[cfg(feature = "devtools")]
+            self.devtools.note_gpu_init(&init_info);
             self.app.on_gpu_init(&init_info);
             return Ok(());
         }
@@ -1479,6 +1492,18 @@ impl<A: VellumApp> Runner<A> {
     }
 
     fn dispatch_primary_event(&mut self, ev: UiEvent, event_loop: &ActiveEventLoop) {
+        #[cfg(feature = "devtools")]
+        {
+            let outcome = self.devtools.intercept_event(&ev);
+            if outcome.request_redraw {
+                self.forced_redraw = true;
+                self.scheduler.mark_dirty();
+                self.request_primary_redraw();
+            }
+            if outcome.consumed {
+                return;
+            }
+        }
         self.input.push(ev.clone());
         self.touch_held = !self.input.active_touches.is_empty();
         let monitor_size = self.primary_monitor_logical_size();
@@ -1549,8 +1574,56 @@ impl<A: VellumApp> Runner<A> {
             self.logical_size.height,
             self.scale_factor,
         ) {
+            #[cfg(feature = "devtools")]
+            self.devtools.note_telemetry_flush(&snap);
             self.app.on_telemetry_flush(&snap);
         }
+    }
+
+    #[cfg(feature = "devtools")]
+    fn process_pending_devtools(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.initialized || !self.devtools.has_pending_requests() || self.gpu_ctx.is_none() {
+            return;
+        }
+        let mut time_s = self.start_time.elapsed().as_secs_f64();
+        let dt = self.scheduler.frame_interval_secs();
+        let mut insets = self.current_logical_insets();
+        let monitor_size = self.primary_monitor_logical_size();
+        let Some(ref mut gpu_ctx) = self.gpu_ctx else {
+            return;
+        };
+        let mut rt = DevtoolsRuntimeView {
+            app: &mut self.app,
+            renderer: &mut gpu_ctx.renderer,
+            atlas: &mut gpu_ctx.atlas,
+            text: &mut gpu_ctx.text,
+            icons: &mut gpu_ctx.icons,
+            theme: &mut self.theme,
+            draw_list: &mut self.draw_list,
+            input: &mut self.input,
+            focus: &mut self.focus,
+            a11y: &mut self.a11y,
+            anim: &mut self.anim,
+            wake_proxy: &self.wake,
+            actions: &mut self.actions,
+            viewport: &mut self.logical_size,
+            scale_factor: &mut self.scale_factor,
+            insets: &mut insets,
+            focused: self.window_focused,
+            system_color_scheme: self.system_color_scheme,
+            reduced_motion: self.reduced_motion,
+            time_s: &mut time_s,
+            dt,
+            monitor_size,
+            last_cursor: &mut self.last_cursor,
+        };
+        let mutated = self.devtools.process_pending(&mut rt);
+        if mutated {
+            self.forced_redraw = true;
+            self.scheduler.mark_dirty();
+            self.request_primary_redraw();
+        }
+        self.process_window_actions(event_loop);
     }
 
     fn draw_primary_frame(&mut self, event_loop: &ActiveEventLoop) {
@@ -1599,14 +1672,17 @@ impl<A: VellumApp> Runner<A> {
         };
         if let Some(detail) = resize_err {
             let decision = self.surface_errors.on_reconfigure_failed(now);
-            self.app.on_gpu_error(&GpuErrorEvent {
+            let ev = GpuErrorEvent {
                 event: "surface_error",
                 is_error: true,
                 error_class: "resize_configure_error",
                 detail,
                 consecutive_errors: decision.consecutive_errors,
                 action: decision.action.as_str(),
-            });
+            };
+            #[cfg(feature = "devtools")]
+            self.devtools.note_gpu_error(&ev);
+            self.app.on_gpu_error(&ev);
             if decision.action == RecoveryAction::ReinitGpu {
                 self.recover_gpu_on_current_window(
                     "resize_configure_error",
@@ -1634,14 +1710,17 @@ impl<A: VellumApp> Runner<A> {
                 let err_now = Instant::now();
                 let decision = self.surface_errors.on_error(kind, err_now);
                 if decision.emit_telemetry {
-                    self.app.on_gpu_error(&GpuErrorEvent {
+                    let ev = GpuErrorEvent {
                         event: "surface_error",
                         is_error: decision.is_error,
                         error_class: kind.error_class(),
                         detail: err.to_string(),
                         consecutive_errors: decision.consecutive_errors,
                         action: decision.action.as_str(),
-                    });
+                    };
+                    #[cfg(feature = "devtools")]
+                    self.devtools.note_gpu_error(&ev);
+                    self.app.on_gpu_error(&ev);
                 }
                 match decision.action {
                     RecoveryAction::RetryNextFrame => {
@@ -1737,6 +1816,54 @@ impl<A: VellumApp> Runner<A> {
         self.draw_list.set_time(time_f32);
 
         let t_cpu = Instant::now();
+        #[cfg(feature = "devtools")]
+        let capture_text = self.devtools.needs_live_text_capture();
+        #[cfg(feature = "devtools")]
+        if capture_text {
+            gpu_ctx.text.set_capture_enabled(true);
+            gpu_ctx.text.clear_captured_spans();
+        }
+        #[cfg(feature = "devtools")]
+        let (frame_out, frame_logs): (FrameOutput, Vec<(String, String)>) = {
+            let mut ctx = FrameCtx::new(
+                WindowId::PRIMARY,
+                self.logical_size,
+                self.scale_factor,
+                insets,
+                time_s,
+                dt,
+                self.window_focused,
+                self.system_color_scheme,
+                self.reduced_motion,
+                &mut self.draw_list,
+                &mut gpu_ctx.atlas,
+                &mut gpu_ctx.text,
+                &mut gpu_ctx.icons,
+                &mut self.theme,
+                &self.input,
+                &mut self.focus,
+                &mut self.a11y,
+                &mut self.anim,
+                &self.wake,
+                &mut self.actions,
+            )
+            .with_monitor_size(monitor_size);
+            self.app.render(&mut ctx);
+            if ctx.atlas.overflowed {
+                ctx.atlas.clear();
+                self.app.on_atlas_reset(ctx.atlas);
+                ctx.draw.reset(
+                    self.logical_size.width,
+                    self.logical_size.height,
+                    self.scale_factor,
+                );
+                ctx.draw.set_time(time_f32);
+                self.app.render(&mut ctx);
+            }
+            let logs = ctx.take_devtools_logs();
+            (ctx.output(), logs)
+        };
+        #[cfg(not(feature = "devtools"))]
         let frame_out: FrameOutput = {
             let mut ctx = FrameCtx::new(
                 WindowId::PRIMARY,
@@ -1775,6 +1902,29 @@ impl<A: VellumApp> Runner<A> {
             }
             ctx.output()
         };
+        #[cfg(feature = "devtools")]
+        {
+            let captured = if capture_text {
+                let spans = gpu_ctx.text.take_captured_spans();
+                gpu_ctx.text.set_capture_enabled(false);
+                Some(spans)
+            } else {
+                None
+            };
+            self.devtools.push_console_logs(frame_logs);
+            self.devtools
+                .note_frame_rendered(&self.a11y, captured, frame_out.clear_color);
+            if self.devtools.has_visual_overlay() {
+                self.devtools.draw_overlay(
+                    &mut self.draw_list,
+                    &mut gpu_ctx.text,
+                    &mut gpu_ctx.atlas,
+                    &self.theme,
+                    self.logical_size,
+                    self.input.pointer_pos(),
+                );
+            }
+        }
         let cpu_ms = t_cpu.elapsed().as_secs_f32() * 1000.0;
 
         if frame_out.cursor != self.last_cursor {
@@ -2253,6 +2403,9 @@ impl<A: VellumApp> ApplicationHandler<AppUserEvent> for Runner<A> {
             AppUserEvent::Wake | AppUserEvent::Custom(_) => {}
         }
 
+        #[cfg(feature = "devtools")]
+        self.process_pending_devtools(event_loop);
+
         #[cfg(target_os = "android")]
         {
             self.drain_android_platform_events(event_loop);
@@ -2500,6 +2653,8 @@ impl<A: VellumApp> ApplicationHandler<AppUserEvent> for Runner<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(feature = "devtools")]
+        self.process_pending_devtools(event_loop);
         self.process_window_actions(event_loop);
 
         let now = Instant::now();
@@ -2759,6 +2914,8 @@ pub struct HeadlessRunner<A: VellumApp> {
     pub next_redraw_deadline: Option<Instant>,
     pub first_frame_rendered: bool,
     pub last_cursor: CursorKind,
+    #[cfg(feature = "devtools")]
+    pub devtools: DevtoolsHost,
 }
 
 impl<A: VellumApp> HeadlessRunner<A> {
@@ -2788,6 +2945,8 @@ impl<A: VellumApp> HeadlessRunner<A> {
         app.init(&mut init_ctx);
 
         let input = InputState::new().with_suppress_pinch(config.suppress_pinch_zoom);
+        #[cfg(feature = "devtools")]
+        let devtools = DevtoolsHost::headless(config.title.clone());
         Ok(Self {
             config,
             app,
@@ -2820,7 +2979,46 @@ impl<A: VellumApp> HeadlessRunner<A> {
             next_redraw_deadline: None,
             first_frame_rendered: false,
             last_cursor: CursorKind::Default,
+            #[cfg(feature = "devtools")]
+            devtools,
         })
+    }
+
+    /// Executes a [`vellum_devtools::DevCommand`] directly against this headless runner
+    /// (supporting full inspection, annotated screenshots, GPU X-ray pick, semantic actions +
+    /// diffs, automated WCAG/layout/tofu/perf audits, live theme patching, viewport matrices,
+    /// and repro-to-Rust test codegen).
+    #[cfg(feature = "devtools")]
+    pub fn handle_devtools_command(
+        &mut self,
+        cmd: vellum_devtools::DevCommand,
+    ) -> Result<vellum_devtools::DevResult, vellum_devtools::DevError> {
+        let mut rt = DevtoolsRuntimeView {
+            app: &mut self.app,
+            renderer: &mut self.renderer,
+            atlas: &mut self.atlas,
+            text: &mut self.text,
+            icons: &mut self.icons,
+            theme: &mut self.theme,
+            draw_list: &mut self.draw_list,
+            input: &mut self.input,
+            focus: &mut self.focus,
+            a11y: &mut self.a11y,
+            anim: &mut self.anim,
+            wake_proxy: &self.wake_proxy,
+            actions: &mut self.actions,
+            viewport: &mut self.viewport,
+            scale_factor: &mut self.scale_factor,
+            insets: &mut self.insets,
+            focused: self.focused,
+            system_color_scheme: self.system_color_scheme,
+            reduced_motion: self.reduced_motion,
+            time_s: &mut self.time_s,
+            dt: 1.0 / 60.0,
+            monitor_size: self.monitor_size,
+            last_cursor: &mut self.last_cursor,
+        };
+        self.devtools.execute_command(cmd, &mut rt)
     }
 
     /// Dispatches a [`UiEvent`] to `window_id`, mirroring [`Runner`]'s `ThemeChanged`
