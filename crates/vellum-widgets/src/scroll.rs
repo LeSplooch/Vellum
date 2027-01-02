@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use vellum_anim::MomentumScroll;
-use vellum_core::{Edges, MouseButton, Rect, UiEvent};
+use vellum_core::{Edges, MouseButton, Point, Rect, UiEvent};
 use vellum_render::DrawList;
 use vellum_theme::Theme;
 
@@ -11,6 +11,9 @@ use crate::surface::draw_surface_style;
 
 /// Default distance from the bottom (in logical dp) beyond which a jump-to-bottom FAB is shown.
 pub const DEFAULT_JUMP_FAB_THRESHOLD: f32 = 96.0;
+
+/// Default touch drag slop in logical dp separating a clean tap from a scroll drag.
+pub const DEFAULT_TOUCH_SLOP: f32 = 8.0;
 
 /// Configuration for [`ScrollArea`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -45,6 +48,18 @@ impl ScrollAreaConfig {
     pub fn sticky_bottom() -> Self {
         Self {
             sticky_to_bottom: true,
+            ..Self::default()
+        }
+    }
+
+    /// Slim overlay scrollbar preset tuned for narrow mobile viewports so the track
+    /// sits unobtrusively along the edge without overlapping card borders.
+    pub fn mobile_overlay() -> Self {
+        Self {
+            scrollbar_width: 5.0,
+            scrollbar_margin: 2.0,
+            scrollbar_min_thumb: 28.0,
+            rubber_band: false,
             ..Self::default()
         }
     }
@@ -398,5 +413,302 @@ impl ScrollArea {
         };
         let thumb_r = theme.radii.pill.min(thumb.w * 0.5);
         draw_surface_style(dl, thumb_style, thumb, thumb_r, false);
+    }
+}
+
+/// Outcome of routing a [`UiEvent`] through [`TouchScrollRouter`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchTapResult<T = ()> {
+    /// Event was not a touch event, or belonged to a secondary ignored pointer ID.
+    Ignored,
+    /// Touch gesture began (`TouchStart`) and halted any active momentum on `target`.
+    Started { id: u64, pos: Point, target: T },
+    /// Active finger moved but remained within touch slop (`<= slop_dp`); not a drag yet.
+    Pending { id: u64, pos: Point, target: T },
+    /// Active finger exceeded touch slop and scrolled `target` by `delta_y` logical dp.
+    Scrolled {
+        id: u64,
+        pos: Point,
+        delta_y: f32,
+        target: T,
+    },
+    /// Active finger lifted after dragging, optionally launching an inertial fling velocity.
+    EndedDrag {
+        id: u64,
+        pos: Point,
+        fling_velocity: f32,
+        target: T,
+    },
+    /// Active finger lifted within touch slop — caller should dispatch a clean tap at `pos`.
+    Tap { id: u64, pos: Point, target: T },
+    /// Active touch was cancelled (`TouchCancel`) without firing a tap or fling.
+    Cancelled { id: u64, target: T },
+}
+
+impl<T: Copy> TouchTapResult<T> {
+    /// Returns `true` when the router recognized and handled the event.
+    pub const fn is_consumed(&self) -> bool {
+        !matches!(self, Self::Ignored)
+    }
+
+    /// Returns the tap position when this result is [`TouchTapResult::Tap`].
+    pub const fn tap_pos(&self) -> Option<Point> {
+        match *self {
+            Self::Tap { pos, .. } => Some(pos),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveTouchGesture<T> {
+    id: u64,
+    start: Point,
+    last_y: f32,
+    smooth_delta_y: f32,
+    dragging: bool,
+    target: T,
+}
+
+/// Platform-agnostic single-finger touch scroll vs. tap router with inertial fling.
+///
+/// Handles [`UiEvent::TouchStart`], [`UiEvent::TouchMove`], [`UiEvent::TouchEnd`], and
+/// [`UiEvent::TouchCancel`] with:
+/// - Configurable touch slop (default [`DEFAULT_TOUCH_SLOP`] = `8.0` dp) distinguishing
+///   scroll drags from clean taps.
+/// - Immediate momentum cancellation on `TouchStart` ("touch to stop fling").
+/// - Direct 1:1 [`MomentumScroll::scroll_by_touch`] tracking plus EMA-smoothed delta
+///   velocity feeding [`MomentumScroll::fling`] on release.
+/// - Multi-touch guard ignoring secondary pointer IDs while a primary gesture is active.
+/// - Clean `TouchCancel` abort without firing a stray tap or fling.
+///
+/// Parameterize `T` with your app's scroll-region enum when routing across multiple
+/// scrollable containers, or leave the default `T = ()` for a single [`ScrollAreaState`].
+#[derive(Debug, Clone)]
+pub struct TouchScrollRouter<T = ()> {
+    slop_dp: f32,
+    fling_threshold_dp: f32,
+    fling_multiplier: f32,
+    ema_alpha: f32,
+    active: Option<ActiveTouchGesture<T>>,
+}
+
+impl<T: Copy> Default for TouchScrollRouter<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: Copy> TouchScrollRouter<T> {
+    /// Creates a router with default `8.0` dp slop and calibrated inertial fling defaults.
+    pub const fn new() -> Self {
+        Self {
+            slop_dp: DEFAULT_TOUCH_SLOP,
+            fling_threshold_dp: 1.8,
+            fling_multiplier: 42.0,
+            ema_alpha: 0.55,
+            active: None,
+        }
+    }
+
+    /// Sets the distance threshold (in logical dp) beyond which a touch becomes a scroll drag.
+    pub const fn with_slop(mut self, slop_dp: f32) -> Self {
+        self.slop_dp = if slop_dp > 0.0 { slop_dp } else { 0.0 };
+        self
+    }
+
+    /// Configures the minimum EMA delta (dp) required to trigger a fling and its velocity multiplier.
+    pub const fn with_fling(mut self, threshold_dp: f32, velocity_multiplier: f32) -> Self {
+        self.fling_threshold_dp = if threshold_dp > 0.0 { threshold_dp } else { 0.0 };
+        self.fling_multiplier = if velocity_multiplier > 0.0 {
+            velocity_multiplier
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Configures the EMA smoothing factor (`0.05..=1.0`, default `0.55`) for release fling velocity.
+    pub fn with_ema_alpha(mut self, alpha: f32) -> Self {
+        self.ema_alpha = alpha.clamp(0.05, 1.0);
+        self
+    }
+
+    /// Current touch slop in logical dp.
+    pub const fn slop(&self) -> f32 {
+        self.slop_dp
+    }
+
+    /// Returns `true` while tracking an active primary touch pointer.
+    pub const fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Returns `true` once the active touch has crossed touch slop into drag scrolling.
+    pub fn is_dragging(&self) -> bool {
+        self.active.is_some_and(|g| g.dragging)
+    }
+
+    /// Returns the pointer ID of the active primary touch, if any.
+    pub fn active_id(&self) -> Option<u64> {
+        self.active.map(|g| g.id)
+    }
+
+    /// Returns the resolved target key of the active primary touch, if any.
+    pub fn active_target(&self) -> Option<T> {
+        self.active.map(|g| g.target)
+    }
+
+    /// Clears any active touch tracking state (e.g. on window focus loss or view reset).
+    pub fn cancel(&mut self) {
+        self.active = None;
+    }
+
+    /// Routes a [`UiEvent`] across caller-selected [`MomentumScroll`] targets (compatible with
+    /// both [`ScrollAreaState::scroll`] and [`crate::VirtualListState::scroll`]).
+    pub fn route_event<'a, R, F>(
+        &mut self,
+        event: &UiEvent,
+        resolve_target: R,
+        momentum_for_target: F,
+    ) -> TouchTapResult<T>
+    where
+        R: FnOnce(Point) -> T,
+        F: FnOnce(T) -> Option<&'a mut MomentumScroll>,
+    {
+        match *event {
+            UiEvent::TouchStart { id, x, y } => {
+                if !x.is_finite() || !y.is_finite() || self.active.is_some() {
+                    return TouchTapResult::Ignored;
+                }
+                let pos = Point::new(x, y);
+                let target = resolve_target(pos);
+                if let Some(scroll) = momentum_for_target(target) {
+                    scroll.cancel_smooth_scroll();
+                    scroll.velocity = 0.0;
+                }
+                self.active = Some(ActiveTouchGesture {
+                    id,
+                    start: pos,
+                    last_y: y,
+                    smooth_delta_y: 0.0,
+                    dragging: false,
+                    target,
+                });
+                TouchTapResult::Started { id, pos, target }
+            }
+            UiEvent::TouchMove { id, x, y } => {
+                if !x.is_finite() || !y.is_finite() {
+                    return TouchTapResult::Ignored;
+                }
+                let Some(mut g) = self.active else {
+                    return TouchTapResult::Ignored;
+                };
+                if g.id != id {
+                    return TouchTapResult::Ignored;
+                }
+                let pos = Point::new(x, y);
+                if !g.dragging {
+                    let dist = (x - g.start.x).hypot(y - g.start.y);
+                    if dist <= self.slop_dp {
+                        return TouchTapResult::Pending {
+                            id,
+                            pos,
+                            target: g.target,
+                        };
+                    }
+                    g.dragging = true;
+                    g.last_y = g.start.y;
+                }
+                let delta = g.last_y - y;
+                g.last_y = y;
+                let alpha = self.ema_alpha.clamp(0.05, 1.0);
+                g.smooth_delta_y = g.smooth_delta_y * (1.0 - alpha) + delta * alpha;
+                self.active = Some(g);
+                if delta.abs() > 1e-4
+                    && let Some(scroll) = momentum_for_target(g.target)
+                {
+                    scroll.scroll_by_touch(delta);
+                }
+                TouchTapResult::Scrolled {
+                    id,
+                    pos,
+                    delta_y: delta,
+                    target: g.target,
+                }
+            }
+            UiEvent::TouchEnd { id, x, y } => {
+                let Some(g) = self.active else {
+                    return TouchTapResult::Ignored;
+                };
+                if g.id != id {
+                    return TouchTapResult::Ignored;
+                }
+                self.active = None;
+                let pos = if x.is_finite() && y.is_finite() {
+                    Point::new(x, y)
+                } else {
+                    g.start
+                };
+                if g.dragging {
+                    let mut fling_velocity = 0.0;
+                    if g.smooth_delta_y.abs() > self.fling_threshold_dp
+                        && self.fling_multiplier > 0.0
+                    {
+                        fling_velocity = g.smooth_delta_y * self.fling_multiplier;
+                        if let Some(scroll) = momentum_for_target(g.target) {
+                            scroll.fling(fling_velocity);
+                        }
+                    }
+                    TouchTapResult::EndedDrag {
+                        id,
+                        pos,
+                        fling_velocity,
+                        target: g.target,
+                    }
+                } else {
+                    TouchTapResult::Tap {
+                        id,
+                        pos,
+                        target: g.target,
+                    }
+                }
+            }
+            UiEvent::TouchCancel { id } => {
+                let Some(g) = self.active else {
+                    return TouchTapResult::Ignored;
+                };
+                if g.id != id {
+                    return TouchTapResult::Ignored;
+                }
+                self.active = None;
+                TouchTapResult::Cancelled {
+                    id,
+                    target: g.target,
+                }
+            }
+            _ => TouchTapResult::Ignored,
+        }
+    }
+}
+
+impl TouchScrollRouter<()> {
+    /// Convenience single-container router driving a [`ScrollAreaState`] directly.
+    pub fn handle_event(
+        &mut self,
+        event: &UiEvent,
+        state: &mut ScrollAreaState,
+    ) -> TouchTapResult<()> {
+        self.route_event(event, |_| (), |_| Some(&mut state.scroll))
+    }
+
+    /// Convenience single-container router driving a [`MomentumScroll`] directly
+    /// (e.g. [`crate::VirtualListState::scroll`]).
+    pub fn handle_momentum_event(
+        &mut self,
+        event: &UiEvent,
+        scroll: &mut MomentumScroll,
+    ) -> TouchTapResult<()> {
+        self.route_event(event, |_| (), |_| Some(scroll))
     }
 }

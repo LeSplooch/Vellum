@@ -6,17 +6,17 @@ use vellum_theme::{Elevation, Theme};
 use vellum_widgets::{
     AVATAR_STACK_STEP_RATIO, AvatarPresence, AvatarRingConfig, CONTEXT_MENU_ITEM_HEIGHT,
     CONTEXT_MENU_PADDING, CONTEXT_MENU_SEPARATOR_HEIGHT, CONTEXT_MENU_VIEWPORT_MARGIN,
-    CONTEXT_MENU_WIDTH, CheckboxState, ClipboardShortcut, ContextMenuItem, DeviceKind,
-    InlineHighlightSpan, MAX_AVATAR_STACK, PopoverPlacement, ScrollAlign, ScrollArea,
-    ScrollAreaConfig, ScrollAreaState, SliderConfig, SliderState, SplitPane,
-    SplitPaneConfig, SplitPaneState, TextInputAction, TextInputState, ToggleState, UNDO_CAPACITY,
-    VirtualList, VirtualListState, avatar_stack_step, clamp_popover_rect,
-    device_status_icons_width, draw_avatar_ring, draw_avatar_stack, draw_avatar_with_devices,
-    draw_card, draw_checkbox_box, draw_context_menu_surface, draw_device_status_icons,
-    draw_divider, draw_focus_ring, draw_modal_backdrop_alpha, draw_panel, draw_pill,
-    draw_progress_bar, draw_radio_circle, draw_slider, draw_toggle, draw_virtual_list, draw_well,
-    grapheme_boundaries, grapheme_count, handle_slider_event, layout_context_menu,
-    measure_avatar_stack_width,
+    CONTEXT_MENU_WIDTH, CheckboxState, ClipboardShortcut, ContextMenuItem, DEFAULT_TOUCH_SLOP,
+    DeviceKind, InlineHighlightSpan, MAX_AVATAR_STACK, PopoverPlacement, ScrollAlign, ScrollArea,
+    ScrollAreaConfig, ScrollAreaState, SliderConfig, SliderState, SplitPane, SplitPaneConfig,
+    SplitPaneState, TextInputAction, TextInputState, ToggleState, TouchScrollRouter,
+    TouchTapResult, UNDO_CAPACITY, VirtualList, VirtualListState, avatar_stack_step,
+    clamp_popover_rect, device_status_icons_width, draw_avatar_ring, draw_avatar_stack,
+    draw_avatar_with_devices, draw_card, draw_checkbox_box, draw_context_menu_surface,
+    draw_device_status_icons, draw_divider, draw_focus_ring, draw_modal_backdrop_alpha,
+    draw_panel, draw_pill, draw_progress_bar, draw_radio_circle, draw_slider, draw_toggle,
+    draw_virtual_list, draw_well, grapheme_boundaries, grapheme_count, handle_slider_event,
+    layout_context_menu, measure_avatar_stack_width,
 };
 
 fn rgba_at(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
@@ -977,4 +977,161 @@ fn headless_gpu_renders_surfaces_and_controls_across_all_4_themes() {
             );
         }
     }
+}
+
+#[test]
+fn scroll_area_mobile_overlay_preset_and_touch_scroll_router_invariants() {
+    // 1. Mobile overlay preset: slim 5dp bar, 2dp margin, no rubber-band overshoot.
+    let mobile_cfg = ScrollAreaConfig::mobile_overlay();
+    assert_eq!(mobile_cfg.scrollbar_width, 5.0);
+    assert_eq!(mobile_cfg.scrollbar_margin, 2.0);
+    assert!(!mobile_cfg.rubber_band);
+    assert!(mobile_cfg.show_scrollbar);
+
+    let mut scroll = ScrollAreaState::from_config(&mobile_cfg);
+    let vp = Rect::new(0.0, 0.0, 390.0, 600.0);
+    let lay = ScrollArea::layout(vp, 2400.0, &mobile_cfg, &mut scroll);
+    assert!(lay.scrollable);
+    assert_eq!(lay.track_rect.w, 5.0);
+    assert!((lay.track_rect.right() - (vp.right() - 2.0)).abs() < 0.01);
+
+    let mut router: TouchScrollRouter = TouchScrollRouter::new();
+    assert_eq!(router.slop(), DEFAULT_TOUCH_SLOP);
+    assert!(!router.is_active());
+
+    // 2. Clean tap within slop (<= 8dp): emits Tap without scrolling.
+    assert!(matches!(
+        router.handle_event(&UiEvent::TouchStart { id: 1, x: 180.0, y: 300.0 }, &mut scroll),
+        TouchTapResult::Started { id: 1, .. }
+    ));
+    assert!(matches!(
+        router.handle_event(&UiEvent::TouchMove { id: 1, x: 183.0, y: 296.0 }, &mut scroll),
+        TouchTapResult::Pending { id: 1, .. }
+    ));
+    assert!(!router.is_dragging());
+    assert_eq!(scroll.offset(), 0.0);
+    let tap = router.handle_event(&UiEvent::TouchEnd { id: 1, x: 183.0, y: 296.0 }, &mut scroll);
+    assert_eq!(tap.tap_pos(), Some(Point::new(183.0, 296.0)));
+    assert!(!router.is_active());
+    assert_eq!(scroll.offset(), 0.0);
+
+    // 3. Multi-touch guard + vertical drag beyond slop + inertial fling on release.
+    router.handle_event(&UiEvent::TouchStart { id: 10, x: 200.0, y: 500.0 }, &mut scroll);
+    // Secondary finger arriving, moving, and releasing must be ignored completely.
+    assert_eq!(
+        router.handle_event(&UiEvent::TouchStart { id: 11, x: 90.0, y: 400.0 }, &mut scroll),
+        TouchTapResult::Ignored
+    );
+    assert_eq!(
+        router.handle_event(&UiEvent::TouchMove { id: 11, x: 90.0, y: 120.0 }, &mut scroll),
+        TouchTapResult::Ignored
+    );
+    assert_eq!(
+        router.handle_event(&UiEvent::TouchEnd { id: 11, x: 90.0, y: 120.0 }, &mut scroll),
+        TouchTapResult::Ignored
+    );
+    assert_eq!(scroll.offset(), 0.0);
+    assert_eq!(router.active_id(), Some(10));
+
+    // Primary finger drags up 140dp across 7 samples (20dp/frame) -> scrolls down 1:1.
+    for step in 1..=7 {
+        let res = router.handle_event(
+            &UiEvent::TouchMove {
+                id: 10,
+                x: 200.0,
+                y: 500.0 - step as f32 * 20.0,
+            },
+            &mut scroll,
+        );
+        assert!(matches!(res, TouchTapResult::Scrolled { id: 10, .. }));
+    }
+    assert!(router.is_dragging());
+    let after_drag = scroll.offset();
+    assert!(
+        (after_drag - 140.0).abs() < 0.5,
+        "1:1 touch drag must track finger displacement accurately, got {after_drag}"
+    );
+
+    // TouchEnd emits EndedDrag (never Tap) and launches MomentumScroll::fling.
+    let end_res = router.handle_event(&UiEvent::TouchEnd { id: 10, x: 200.0, y: 360.0 }, &mut scroll);
+    match end_res {
+        TouchTapResult::EndedDrag {
+            id: 10,
+            fling_velocity,
+            ..
+        } => {
+            assert!(
+                fling_velocity > 400.0,
+                "fast upward swipe must produce strong positive fling velocity, got {fling_velocity}"
+            );
+        }
+        other => panic!("expected EndedDrag, got {other:?}"),
+    }
+    assert_eq!(end_res.tap_pos(), None);
+
+    // Stepping momentum carries scroll further past drag release.
+    let mut animating = false;
+    for _ in 0..8 {
+        animating |= scroll.step(1.0 / 60.0);
+    }
+    assert!(animating);
+    let after_fling = scroll.offset();
+    assert!(
+        after_fling > after_drag + 25.0,
+        "fling must advance offset ({after_drag} -> {after_fling})"
+    );
+    assert!(scroll.scroll.velocity.abs() > 10.0);
+
+    // 4. TouchStart immediately halts active fling ("touch to stop fling").
+    router.handle_event(&UiEvent::TouchStart { id: 20, x: 200.0, y: 300.0 }, &mut scroll);
+    assert_eq!(scroll.scroll.velocity, 0.0);
+
+    // 5. TouchCancel aborts cleanly without firing a tap or launching a fling.
+    let cancel_res = router.handle_event(&UiEvent::TouchCancel { id: 20 }, &mut scroll);
+    assert_eq!(cancel_res, TouchTapResult::Cancelled { id: 20, target: () });
+    assert_eq!(cancel_res.tap_pos(), None);
+    assert!(!router.is_active());
+    assert_eq!(scroll.scroll.velocity, 0.0);
+
+    // 6. Configurable slop + multi-target routing across two scroll containers.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Region {
+        Left,
+        Right,
+    }
+    let mut multi: TouchScrollRouter<Region> = TouchScrollRouter::new().with_slop(14.0);
+    let mut left = ScrollAreaState::from_config(&mobile_cfg);
+    let mut right = ScrollAreaState::from_config(&mobile_cfg);
+    ScrollArea::layout(Rect::new(0.0, 0.0, 180.0, 400.0), 1200.0, &mobile_cfg, &mut left);
+    ScrollArea::layout(Rect::new(180.0, 0.0, 180.0, 400.0), 1200.0, &mobile_cfg, &mut right);
+
+    let resolve = |p: Point| if p.x < 180.0 { Region::Left } else { Region::Right };
+    multi.route_event(
+        &UiEvent::TouchStart { id: 30, x: 260.0, y: 300.0 },
+        resolve,
+        |t| Some(match t { Region::Left => &mut left.scroll, Region::Right => &mut right.scroll }),
+    );
+    // 10dp move stays Pending under 14dp custom slop.
+    let mid = multi.route_event(
+        &UiEvent::TouchMove { id: 30, x: 260.0, y: 290.0 },
+        resolve,
+        |t| Some(match t { Region::Left => &mut left.scroll, Region::Right => &mut right.scroll }),
+    );
+    assert_eq!(
+        mid,
+        TouchTapResult::Pending {
+            id: 30,
+            pos: Point::new(260.0, 290.0),
+            target: Region::Right
+        }
+    );
+    // 30dp move exceeds 14dp slop and scrolls ONLY right container.
+    let drag = multi.route_event(
+        &UiEvent::TouchMove { id: 30, x: 260.0, y: 270.0 },
+        resolve,
+        |t| Some(match t { Region::Left => &mut left.scroll, Region::Right => &mut right.scroll }),
+    );
+    assert!(matches!(drag, TouchTapResult::Scrolled { target: Region::Right, .. }));
+    assert_eq!(left.offset(), 0.0);
+    assert!((right.offset() - 30.0).abs() < 0.5);
 }

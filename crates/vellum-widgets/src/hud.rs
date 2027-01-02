@@ -21,9 +21,60 @@ use vellum_text::{TextEngine, TextStyle};
 use vellum_theme::Theme;
 
 use crate::charts::SeverityTone;
+use crate::data_table::SortDirection;
 use crate::scroll::{ScrollAreaLayout, ScrollAreaState};
 use crate::surface::contrasting_ink;
 use crate::virtual_list::{VirtualListState, VisibleRow, draw_virtual_list_with_scrollbar};
+
+/// Fits single-line HUD text into `max_width` by scaling `base_style.size` smoothly down toward
+/// `min_font_size` (preserving proportional `line_height` and `letter_spacing`) before falling
+/// back to ellipsis (`"…"`) truncation.
+///
+/// Prevents compact/mobile readouts (such as `"250/250"` inside a `180–250px` [`draw_hud_reactor`])
+/// from truncating unnecessarily when a slight font-size reduction keeps the entire figure crisp.
+pub fn fit_hud_single_line(
+    text: &mut TextEngine,
+    value: &str,
+    base_style: TextStyle,
+    max_width: f32,
+    min_font_size: f32,
+) -> (String, TextStyle) {
+    if value.is_empty() {
+        return (String::new(), base_style);
+    }
+    let max_w = max_width.max(1.0);
+    let floor = min_font_size.max(1.0).min(base_style.size);
+    let (raw_w, _) = text.measure(value, base_style, None);
+    let mut fitted_style = base_style;
+
+    if raw_w > max_w && base_style.size > floor {
+        let scale_style = |from: TextStyle, new_size: f32| -> TextStyle {
+            let ratio = new_size / from.size.max(1e-4);
+            TextStyle {
+                size: new_size,
+                line_height: if from.line_height > 0.0 {
+                    from.line_height * ratio
+                } else {
+                    0.0
+                },
+                letter_spacing: from.letter_spacing * ratio,
+                ..from
+            }
+        };
+
+        let target_size = (base_style.size * (max_w / raw_w) * 0.98).clamp(floor, base_style.size);
+        fitted_style = scale_style(base_style, target_size);
+        let (scaled_w, _) = text.measure(value, fitted_style, None);
+        if scaled_w > max_w && fitted_style.size > floor {
+            let refined_size =
+                (fitted_style.size * (max_w / scaled_w) * 0.98).clamp(floor, fitted_style.size);
+            fitted_style = scale_style(fitted_style, refined_size);
+        }
+    }
+
+    let disp = text.truncate_to_width(value, fitted_style, max_w, "…");
+    (disp, fitted_style)
+}
 
 /// Ensures an accent foreground color maintains WCAG contrast on `bg` across both dark and light
 /// themes (falling back to `theme.palette.primary`, then `contrasting_ink`).
@@ -871,13 +922,15 @@ pub fn draw_hud_reactor(
     // 7. Center telemetry readout (Title / Hero Value / Sub) — bounded strictly inside core disc
     let title_col = hud_readable_accent(theme, gold, theme.palette.canvas);
     let title_st = TextStyle::sans_bold(theme.sp(9.8), title_col).with_letter_spacing(1.5);
-    let val_st =
-        TextStyle::mono_bold(theme.sp((dim * 0.095).clamp(16.0, 24.0)), theme.palette.ink_strong);
+    let base_val_size = theme.sp((dim * 0.095).clamp(16.0, 24.0));
+    let base_val_st = TextStyle::mono_bold(base_val_size, theme.palette.ink_strong);
     let sub_st = TextStyle::mono(theme.sp(9.0), theme.palette.ink_muted);
 
     let max_core_w = (core_r * 1.88).max(60.0);
     let title_disp = text.truncate_to_width(config.center_title, title_st, max_core_w, "…");
-    let val_disp = text.truncate_to_width(config.center_value, val_st, max_core_w, "…");
+    let val_floor = theme.sp(11.5).min(base_val_size);
+    let (val_disp, val_st) =
+        fit_hud_single_line(text, config.center_value, base_val_st, max_core_w, val_floor);
     let sub_disp = text.truncate_to_width(config.center_sub, sub_st, max_core_w, "…");
 
     let (tw, th) = text.measure(&title_disp, title_st, None);
@@ -1516,4 +1569,522 @@ pub fn draw_hud_virtual_list(
     draw_row: impl FnMut(&mut DrawList, VisibleRow),
 ) -> ScrollAreaLayout {
     draw_virtual_list_with_scrollbar(dl, theme, viewport, state, draw_row, draw_hud_scrollbar)
+}
+
+/// One selectable chip inside a wrapping Space-HUD strip ([`layout_hud_chip_strip`] /
+/// [`draw_hud_chip_strip`]).
+#[derive(Debug, Clone, Copy)]
+pub struct HudChipItem<'a> {
+    pub label: &'a str,
+    pub active: bool,
+    pub hovered: bool,
+    pub icon: Option<CoreIcon>,
+    pub accent_override: Option<Color>,
+}
+
+impl<'a> HudChipItem<'a> {
+    pub const fn new(label: &'a str, active: bool) -> Self {
+        Self {
+            label,
+            active,
+            hovered: false,
+            icon: None,
+            accent_override: None,
+        }
+    }
+
+    pub const fn with_hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    pub const fn with_icon(mut self, icon: CoreIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Attaches a crisp vector sort chevron ([`CoreIcon::ChevronUp`] / [`CoreIcon::ChevronDown`])
+    /// instead of missing Unicode triangle glyphs (`▲` / `▼`).
+    pub const fn with_sort_direction(mut self, dir: SortDirection) -> Self {
+        self.icon = Some(match dir {
+            SortDirection::Ascending => CoreIcon::ChevronUp,
+            SortDirection::Descending => CoreIcon::ChevronDown,
+        });
+        self
+    }
+
+    pub const fn with_accent(mut self, accent: Color) -> Self {
+        self.accent_override = Some(accent);
+        self
+    }
+}
+
+/// Configuration for [`layout_hud_chip_strip`] and [`draw_hud_chip_strip`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudChipStripConfig {
+    pub chip_height: f32,
+    pub gap_x: f32,
+    pub gap_y: f32,
+    pub pad_x: f32,
+    pub min_chip_width: f32,
+    pub font_size: f32,
+    pub letter_spacing: f32,
+    pub chamfer: f32,
+    pub corner_mask: u8,
+}
+
+impl Default for HudChipStripConfig {
+    fn default() -> Self {
+        Self {
+            chip_height: 28.0,
+            gap_x: 5.0,
+            gap_y: 5.0,
+            pad_x: 16.0,
+            min_chip_width: 40.0,
+            font_size: 10.0,
+            letter_spacing: 0.9,
+            chamfer: 5.0,
+            corner_mask: ChamferMask::DIAGONAL,
+        }
+    }
+}
+
+/// Computed multi-line wrapping geometry returned by [`layout_hud_chip_strip`] and
+/// [`draw_hud_chip_strip`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudChipStripLayout {
+    /// Per-item hit rectangles in input order (1:1 with `items`, zero dropped items).
+    pub rects: Vec<Rect>,
+    /// Total occupied height in logical dp (`0.0` when `items` is empty).
+    pub total_height: f32,
+    /// Number of wrapped lines produced (`0` when `items` is empty).
+    pub line_count: usize,
+}
+
+/// Computes multi-line wrapping [`Rect`]s for `items` flowing left-to-right within `max_width`
+/// starting at `origin`, guaranteeing zero dropped items and zero overlapping chips on narrow
+/// mobile viewports.
+pub fn layout_hud_chip_strip(
+    text: &mut TextEngine,
+    theme: &Theme,
+    origin: Point,
+    max_width: f32,
+    items: &[HudChipItem<'_>],
+    config: &HudChipStripConfig,
+) -> HudChipStripLayout {
+    if items.is_empty() {
+        return HudChipStripLayout {
+            rects: Vec::new(),
+            total_height: 0.0,
+            line_count: 0,
+        };
+    }
+
+    let max_w = max_width.max(1.0);
+    let chip_h = config.chip_height.max(16.0);
+    let gap_x = config.gap_x.max(0.0);
+    let gap_y = config.gap_y.max(0.0);
+    let pad_x = config.pad_x.max(6.0);
+    let min_w = config.min_chip_width.max(16.0);
+    let icon_sz = (chip_h * 0.44).clamp(12.0, 15.0);
+    let st = TextStyle::sans_bold(theme.sp(config.font_size), Color::TRANSPARENT)
+        .with_letter_spacing(config.letter_spacing);
+
+    let mut rects = Vec::with_capacity(items.len());
+    let mut cx = origin.x;
+    let mut cy = origin.y;
+    let mut line_count = 1usize;
+
+    for item in items {
+        let (tw, _) = if item.label.is_empty() {
+            (0.0, 0.0)
+        } else {
+            text.measure(item.label, st, None)
+        };
+        let icon_extra = if item.icon.is_some() {
+            icon_sz + if item.label.is_empty() { 0.0 } else { 6.0 }
+        } else {
+            0.0
+        };
+        let chip_w = (tw + icon_extra + pad_x).max(min_w).min(max_w);
+        if cx > origin.x && (cx - origin.x) + chip_w > max_w + 0.01 {
+            cx = origin.x;
+            cy += chip_h + gap_y;
+            line_count += 1;
+        }
+        rects.push(Rect::new(cx, cy, chip_w, chip_h));
+        cx += chip_w + gap_x;
+    }
+
+    HudChipStripLayout {
+        rects,
+        total_height: (cy + chip_h) - origin.y,
+        line_count,
+    }
+}
+
+/// Flows and draws a wrapping strip of chamfered Space-HUD filter/selector chips across as many
+/// lines as needed within `max_width`, returning every chip's hit [`Rect`] and total height.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_chip_strip(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    origin: Point,
+    max_width: f32,
+    items: &[HudChipItem<'_>],
+    config: &HudChipStripConfig,
+) -> HudChipStripLayout {
+    let layout = layout_hud_chip_strip(text, theme, origin, max_width, items, config);
+    for (item, &rect) in items.iter().zip(layout.rects.iter()) {
+        draw_hud_button(
+            dl,
+            text,
+            atlas,
+            icons,
+            theme,
+            rect,
+            item.label,
+            &HudButtonConfig {
+                chamfer: config.chamfer,
+                corner_mask: config.corner_mask,
+                active: item.active,
+                hovered: item.hovered,
+                accent_override: item.accent_override,
+                icon: item.icon,
+                font_size: config.font_size,
+                letter_spacing: config.letter_spacing,
+                bottom_indicator: false,
+            },
+        );
+    }
+    layout
+}
+
+/// Draws a crisp vector sort direction indicator ([`CoreIcon::ChevronUp`] /
+/// [`CoreIcon::ChevronDown`]) centered inside `rect`.
+///
+/// Prefer this helper over raw Unicode triangles (`▲` / `▼`), which are absent from common
+/// geometric HUD fonts (including `Oxanium` and `Plus Jakarta Sans`) and render as tofu boxes.
+pub fn draw_hud_sort_indicator(
+    dl: &mut DrawList,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    rect: Rect,
+    direction: SortDirection,
+    color: Color,
+) {
+    if rect.w < 4.0 || rect.h < 4.0 {
+        return;
+    }
+    let sz = rect.w.min(rect.h);
+    let icon_rect = Rect::new(
+        rect.x + (rect.w - sz) * 0.5,
+        rect.y + (rect.h - sz) * 0.5,
+        sz,
+        sz,
+    );
+    let glyph = match direction {
+        SortDirection::Ascending => CoreIcon::ChevronUp,
+        SortDirection::Descending => CoreIcon::ChevronDown,
+    };
+    dl.icon(atlas, icons, IconId::Core(glyph), icon_rect, color);
+}
+
+/// Configuration for [`draw_hud_drawer`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudDrawerConfig<'a> {
+    pub title: &'a str,
+    pub chamfer: f32,
+    pub corner_mask: u8,
+    pub border_width: f32,
+    /// Opacity (`0.0..=1.0`) of the darkened scrim painted over `backdrop_rect` behind the drawer.
+    /// Set to `0.0` to skip the backdrop scrim. Defaults to `0.62`.
+    pub backdrop_alpha: f32,
+    /// Paints precision 4-corner holo-target brackets around the drawer shell.
+    pub show_brackets: bool,
+    /// Paints a chamfered top-right close button (`CoreIcon::Close`) and returns its hit rect.
+    pub show_close_button: bool,
+    pub close_hovered: bool,
+    pub accent_override: Option<Color>,
+    pub highlight_override: Option<Color>,
+    pub show_header_hatches: bool,
+    pub top_cap_bar: bool,
+    pub left_anchor_bar: bool,
+}
+
+impl<'a> Default for HudDrawerConfig<'a> {
+    fn default() -> Self {
+        Self {
+            title: "",
+            chamfer: 12.0,
+            corner_mask: ChamferMask::ALL,
+            border_width: 1.2,
+            backdrop_alpha: 0.62,
+            show_brackets: true,
+            show_close_button: true,
+            close_hovered: false,
+            accent_override: None,
+            highlight_override: None,
+            show_header_hatches: true,
+            top_cap_bar: true,
+            left_anchor_bar: false,
+        }
+    }
+}
+
+/// Geometry returned by [`draw_hud_drawer`] for hit-testing and inner content layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudDrawerLayout {
+    /// Full outer drawer rectangle.
+    pub drawer_rect: Rect,
+    /// Usable interior content rectangle below the header / close bar.
+    pub content_rect: Rect,
+    /// Hit rectangle of the top-right close button when [`HudDrawerConfig::show_close_button`] is set.
+    pub close_button: Option<Rect>,
+}
+
+/// Paints a strictly opaque (`alpha = 1.0`) chamfered Space-HUD overlay drawer / inspector shell
+/// over an optional darkened backdrop scrim, with optional holo-target framing brackets, header
+/// title, and close button.
+///
+/// # Linear-sRGB Alpha Trap
+///
+/// Vellum blends in linear RGBA into an sRGB render target. A seemingly near-opaque surface alpha
+/// like `0.96`–`0.97` lets `3%`–`4%` of bright underlying linear text (`1.0`) bleed through, which
+/// sRGB gamma encoding amplifies to **`~19%`–`22%` visible sRGB ghosting** (`0.03^(1/2.4) ≈ 0.19`,
+/// `0.04^(1/2.4) ≈ 0.22`). This helper always forces `alpha = 1.0` on the drawer shell so overlay
+/// panels remain crisp and ghost-free over high-contrast dashboards and bright typography.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_drawer(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    backdrop_rect: Option<Rect>,
+    drawer_rect: Rect,
+    config: &HudDrawerConfig<'_>,
+) -> HudDrawerLayout {
+    if drawer_rect.w < 24.0 || drawer_rect.h < 24.0 {
+        return HudDrawerLayout {
+            drawer_rect,
+            content_rect: Rect::ZERO,
+            close_button: None,
+        };
+    }
+
+    if let Some(bg_rect) = backdrop_rect {
+        let a = config.backdrop_alpha.clamp(0.0, 1.0);
+        if !bg_rect.is_empty() && a > 0.001 {
+            dl.rect(bg_rect, theme.palette.canvas.with_alpha(a));
+        }
+    }
+
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let highlight = config.highlight_override.unwrap_or(theme.palette.warning);
+    // Strict `alpha = 1.0` avoids linear-sRGB ghost bleed-through (~19-22% sRGB at alpha=0.96-0.97).
+    let fill = theme.palette.elevated.with_alpha(1.0);
+    let border = accent.with_alpha(if theme.scheme.is_high_contrast() {
+        0.95
+    } else if theme.scheme.is_dark() {
+        0.74
+    } else {
+        0.82
+    });
+
+    dl.chamfer_rect(
+        drawer_rect,
+        config.chamfer,
+        fill,
+        config.border_width,
+        border,
+        config.corner_mask,
+    );
+
+    if config.top_cap_bar {
+        let start_x = if (config.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            drawer_rect.x + config.chamfer + 6.0
+        } else {
+            drawer_rect.x + 10.0
+        };
+        let cap_w = (drawer_rect.w * 0.14).clamp(28.0, 64.0);
+        dl.rect(Rect::new(start_x, drawer_rect.y - 1.0, cap_w, 2.5), highlight);
+    }
+
+    if config.left_anchor_bar {
+        let top_off = if (config.corner_mask & ChamferMask::TOP_LEFT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bot_off = if (config.corner_mask & ChamferMask::BOTTOM_LEFT) != 0 {
+            config.chamfer + 2.0
+        } else {
+            2.0
+        };
+        let bar_h = (drawer_rect.h - top_off - bot_off).max(4.0);
+        dl.rect(
+            Rect::new(drawer_rect.x, drawer_rect.y + top_off, 2.5, bar_h),
+            accent,
+        );
+    }
+
+    if config.show_brackets {
+        draw_hud_brackets(
+            dl,
+            drawer_rect.inset(-4.0),
+            14.0,
+            1.6,
+            theme.palette.primary_soft,
+            Some(highlight),
+        );
+    }
+
+    let pad_x = 14.0;
+    let has_header = !config.title.is_empty() || config.show_close_button;
+    let hdr_h = if config.show_close_button { 44.0 } else { 34.0 };
+
+    let close_button = if config.show_close_button {
+        let sz = 28.0;
+        let close_r = Rect::new(
+            drawer_rect.right() - pad_x - sz,
+            drawer_rect.y + (hdr_h - sz) * 0.5,
+            sz,
+            sz,
+        );
+        let close_bg = if config.close_hovered {
+            theme.palette.card.lerp(theme.palette.danger, 0.28).with_alpha(1.0)
+        } else {
+            theme.palette.card.with_alpha(1.0)
+        };
+        let close_border = if config.close_hovered {
+            theme.palette.danger
+        } else {
+            accent.with_alpha(0.55)
+        };
+        dl.chamfer_rect(
+            close_r,
+            5.0,
+            close_bg,
+            1.0,
+            close_border,
+            ChamferMask::DIAGONAL,
+        );
+        dl.icon(
+            atlas,
+            icons,
+            IconId::Core(CoreIcon::Close),
+            Rect::new(close_r.x + 7.0, close_r.y + 7.0, 14.0, 14.0),
+            contrasting_ink(theme, close_bg),
+        );
+        Some(close_r)
+    } else {
+        None
+    };
+
+    if has_header {
+        let close_reserve = if close_button.is_some() { 36.0 } else { 0.0 };
+        let has_hatches =
+            config.show_header_hatches && drawer_rect.w - close_reserve >= 180.0;
+        let hatches_reserve = if has_hatches { 44.0 } else { 0.0 };
+
+        if !config.title.is_empty() {
+            let title_x = drawer_rect.x + pad_x;
+            let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
+            let title_col = hud_readable_accent(theme, title_cand, fill);
+            let title_style =
+                TextStyle::sans_bold(theme.sp(11.5), title_col).with_letter_spacing(1.3);
+            let avail_title_w =
+                (drawer_rect.w - pad_x * 2.0 - close_reserve - hatches_reserve).max(40.0);
+            let disp_title =
+                text.truncate_to_width(config.title, title_style, avail_title_w, "…");
+            let (_, th) = text.measure(&disp_title, title_style, None);
+            text.draw(
+                dl,
+                atlas,
+                &disp_title,
+                title_x,
+                drawer_rect.y + (hdr_h - th) * 0.5 + 1.0,
+                None,
+                title_style,
+            );
+        }
+
+        if has_hatches {
+            let mut hx = drawer_rect.right() - pad_x - close_reserve - 38.0;
+            let hy_top = drawer_rect.y + hdr_h * 0.5 - 5.0;
+            let hy_bot = drawer_rect.y + hdr_h * 0.5 + 5.0;
+            for i in 0..4 {
+                let col = if i == 3 {
+                    highlight
+                } else {
+                    theme.palette.ink.with_alpha(0.68)
+                };
+                dl.line_segment(hx + 4.0, hy_top, hx, hy_bot, 2.0, col);
+                hx += 8.0;
+            }
+        }
+
+        dl.rect(
+            Rect::new(
+                drawer_rect.x + pad_x,
+                drawer_rect.y + hdr_h,
+                (drawer_rect.w - pad_x * 2.0).max(1.0),
+                1.0,
+            ),
+            accent.with_alpha(0.32),
+        );
+    }
+
+    let content_rect = if has_header {
+        Rect::new(
+            drawer_rect.x + pad_x,
+            drawer_rect.y + hdr_h + 10.0,
+            (drawer_rect.w - pad_x * 2.0).max(1.0),
+            (drawer_rect.h - hdr_h - 22.0).max(1.0),
+        )
+    } else {
+        Rect::new(
+            drawer_rect.x + pad_x,
+            drawer_rect.y + 12.0,
+            (drawer_rect.w - pad_x * 2.0).max(1.0),
+            (drawer_rect.h - 24.0).max(1.0),
+        )
+    };
+
+    HudDrawerLayout {
+        drawer_rect,
+        content_rect,
+        close_button,
+    }
+}
+
+/// Measures and draws wrapped text constrained to `max_width` at `(x, y)`, returning the next
+/// vertical `y` coordinate (`y + measured_height + gap_after`).
+///
+/// Uses [`TextEngine::measure_wrapped`] + [`TextEngine::draw_wrapped`] (`Wrap::WordOrGlyph`) so
+/// multi-line descriptions and long unbroken tokens (URLs, paths, identifiers) always advance `y`
+/// accurately without overlapping following sections in narrow or scrolled panels and inspectors.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_wrapped_text(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    content: &str,
+    x: f32,
+    y: f32,
+    max_width: f32,
+    style: TextStyle,
+    gap_after: f32,
+) -> f32 {
+    if content.is_empty() {
+        return y;
+    }
+    let mw = max_width.max(24.0);
+    let (_, h) = text.measure_wrapped(content, style, mw);
+    text.draw_wrapped(dl, atlas, content, x, y, mw, style);
+    y + h.max(style.effective_line_height()) + gap_after.max(0.0)
 }
