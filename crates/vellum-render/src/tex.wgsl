@@ -82,10 +82,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var out_rgba: vec4<f32>;
     if (mode > 0.5) {
         // Alpha-mask mode (monochrome glyph / SDF icon tinted sharply by in.tint).
-        // Polarity-aware optical gamma compensates linear-to-sRGB blending: dark-on-light
-        // stems gain crisp weight (< 1.0) while light-on-dark glyphs avoid halo bloom (> 1.0).
+        // Polarity-aware optical gamma gives dark-on-light stems crisp weight (0.68) while
+        // preserving classic velvety weight (0.80) for light glyphs and icons on dark surfaces.
         let fg_luma = dot(in.tint.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let optical_gamma = mix(0.68, 1.04, smoothstep(0.04, 0.45, fg_luma));
+        let optical_gamma = mix(0.68, 0.80, smoothstep(0.04, 0.45, fg_luma));
         let cov = pow(clamp(sample.a, 0.0, 1.0), optical_gamma);
         let a = cov * in.tint.a * opacity * mask;
         out_rgba = vec4<f32>(in.tint.rgb * a, a);

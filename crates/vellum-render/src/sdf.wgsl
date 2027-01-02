@@ -556,7 +556,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         if (in.shadow_color.a > 0.001 && blur > 0.0) {
             let sp = p - in.shadow_params.xy;
             let d_sh = sd_shape(sp, half_size + vec2<f32>(spread), radii, tail_dir);
-            let sh_a = soft_shadow(d_sh, blur) * in.shadow_color.a;
+            var sh_a = soft_shadow(d_sh, blur) * in.shadow_color.a;
+            // Hollow stroked outlines (e.g. draw_focus_ring) emit outer glow only outside
+            // the stroke, never tinting the transparent interior over widgets underneath.
+            let is_hollow_outline = max(in.color_top.a, in.color_bot.a) < 0.001 && border_w > 0.01;
+            if (is_hollow_outline) {
+                sh_a *= smoothstep(-border_w * 0.5, 0.5, d);
+            }
             out_rgb = in.shadow_color.rgb * sh_a;
             out_a = sh_a;
         }

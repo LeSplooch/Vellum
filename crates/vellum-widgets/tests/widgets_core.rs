@@ -1135,3 +1135,51 @@ fn scroll_area_mobile_overlay_preset_and_touch_scroll_router_invariants() {
     assert_eq!(left.offset(), 0.0);
     assert!((right.offset() - 30.0).abs() < 0.5);
 }
+
+#[test]
+fn focus_ring_leaves_widget_interior_untouched_with_ambient_glow() {
+    let mut renderer = Renderer::new_headless(256).expect("Renderer::new_headless failed");
+    let mut atlas = TextureAtlas::new(64, 64);
+    let mut theme = Theme::velvet_dark();
+    theme.ambient_effects = true;
+
+    let w = 280u32;
+    let h = 124u32;
+    let widget = Rect::new(40.0, 40.0, 200.0, 44.0);
+    let radii = CornerRadii::all(22.0);
+
+    let mut base_dl = DrawList::new(w as f32, h as f32, 1.0);
+    base_dl.round_rect(widget, 22.0, theme.palette.elevated);
+    let base_rgba = renderer
+        .render_headless_rgba(w, h, 1.0, theme.palette.canvas, &base_dl, &mut atlas, 0.0)
+        .expect("baseline headless render failed");
+
+    let mut ring_dl = DrawList::new(w as f32, h as f32, 1.0);
+    ring_dl.round_rect(widget, 22.0, theme.palette.elevated);
+    draw_focus_ring(&mut ring_dl, &theme, widget, radii);
+    let ring_rgba = renderer
+        .render_headless_rgba(w, h, 1.0, theme.palette.canvas, &ring_dl, &mut atlas, 0.0)
+        .expect("focus ring headless render failed");
+
+    for (x, y) in [(80, 62), (140, 62), (200, 62)] {
+        assert_eq!(
+            rgba_at(&ring_rgba, w, x, y),
+            rgba_at(&base_rgba, w, x, y),
+            "focus ring glow leaked into widget interior at ({x}, {y})"
+        );
+    }
+
+    let base_stroke = rgba_at(&base_rgba, w, 140, 39);
+    let ring_stroke = rgba_at(&ring_rgba, w, 140, 39);
+    assert!(
+        ring_stroke[0] > base_stroke[0] + 40 && ring_stroke[1] > base_stroke[1] + 30,
+        "expected bright focus stroke at (140, 39): base={base_stroke:?} ring={ring_stroke:?}"
+    );
+
+    let base_glow = rgba_at(&base_rgba, w, 140, 36);
+    let ring_glow = rgba_at(&ring_rgba, w, 140, 36);
+    assert!(
+        ring_glow[0] > base_glow[0] && ring_glow[1] > base_glow[1],
+        "expected outer ambient glow at (140, 36): base={base_glow:?} ring={ring_glow:?}"
+    );
+}
