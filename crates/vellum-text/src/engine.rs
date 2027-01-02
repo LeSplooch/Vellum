@@ -20,7 +20,7 @@ use cosmic_text::{
 use vellum_core::{Color, Rect};
 use vellum_render::{AtlasEntry, DrawList, GlyphKey, TextureAtlas};
 
-use crate::font_config::{FontConfig, FontFaceBytes, FontRegistry};
+use crate::font_config::{FontConfig, FontFaceBytes, FontRegistry, FontSlotOverrides};
 use crate::layout_hit::{
     MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect, TextCacheStats,
     TextHighlight, TextStyle, VisualLineHit,
@@ -649,6 +649,7 @@ pub struct TextEngine {
     rasterizer: Rasterizer,
     caches: TextCaches,
     sprites: InlineSpriteState,
+    font_overrides: FontSlotOverrides,
     hot_path_clone_count: u64,
 }
 
@@ -665,8 +666,35 @@ impl TextEngine {
             rasterizer: Rasterizer::new(config),
             caches: TextCaches::new(),
             sprites: InlineSpriteState::new(),
+            font_overrides: FontSlotOverrides::new(),
             hot_path_clone_count: 0,
         }
+    }
+
+    /// Returns the active scoped [`FontSlotOverrides`].
+    #[inline]
+    pub fn font_overrides(&self) -> FontSlotOverrides {
+        self.font_overrides
+    }
+
+    /// Installs scoped [`FontSlotOverrides`] and returns the previous overrides so callers can
+    /// restore them deterministically without flushing any shaping or measurement caches.
+    #[inline]
+    pub fn set_font_overrides(&mut self, overrides: FontSlotOverrides) -> FontSlotOverrides {
+        std::mem::replace(&mut self.font_overrides, overrides)
+    }
+
+    /// Executes `f` with `overrides` active and restores the previous overrides before returning.
+    #[inline]
+    pub fn with_font_overrides<R>(
+        &mut self,
+        overrides: FontSlotOverrides,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let prev = self.set_font_overrides(overrides);
+        let out = f(self);
+        self.font_overrides = prev;
+        out
     }
 
     /// Creates a deterministic [`TextEngine`] with system font scanning forcibly disabled
@@ -776,6 +804,28 @@ impl TextEngine {
         (w, h)
     }
 
+    /// Returns `true` if shaping `text` under `style` (honoring active [`FontSlotOverrides`])
+    /// produces any `.notdef` (tofu, `glyph_id == 0`) glyph.
+    pub fn has_tofu(&mut self, text: &str, style: TextStyle) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        let style = self.font_overrides.apply_to_style(style);
+        let sz = style.effective_size();
+        let lh = style.effective_line_height();
+        let metrics = Metrics::new(sz, lh);
+        self.rasterizer
+            .shape_into_scratch(text, style, metrics, None, Wrap::None);
+        for run in self.rasterizer.scratch_buffer.layout_runs() {
+            for g in run.glyphs {
+                if g.glyph_id == 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Returns `(max_w, total_h, last_line_w, line_count)` with full `measure_cache` reuse.
     pub fn measure_lines(
         &mut self,
@@ -793,6 +843,7 @@ impl TextEngine {
         max_width: Option<f32>,
         wrap: WrapKind,
     ) -> (f32, f32, f32, usize) {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         let now_gen = self.caches.next_gen();
@@ -969,6 +1020,7 @@ impl TextEngine {
 
     /// Builds exact glyph-stop hit-map coordinates for a single-line text input (`Wrap::None`).
     pub fn build_single_line_hit_map(&mut self, text: &str, style: TextStyle) -> SingleLineHitMap {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         let ls = if style.letter_spacing.is_finite() {
@@ -1032,6 +1084,7 @@ impl TextEngine {
         style: TextStyle,
         max_width: f32,
     ) -> MultilineHitMap {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         if text.is_empty() {
@@ -1162,6 +1215,7 @@ impl TextEngine {
         max_width: f32,
         cursor_byte: usize,
     ) -> MultilineCursorLayout {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         let mw = max_width.max(24.0);
@@ -1340,6 +1394,7 @@ impl TextEngine {
         if text.is_empty() || byte_spans.is_empty() {
             return Vec::new();
         }
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         let mw = max_width.max(24.0);
@@ -1479,6 +1534,7 @@ impl TextEngine {
         style: TextStyle,
         highlights: &[TextHighlight],
     ) -> (f32, f32) {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         if text.is_empty() {
@@ -1693,6 +1749,7 @@ impl TextEngine {
         style: TextStyle,
         wrap: WrapKind,
     ) -> (f32, f32) {
+        let style = self.font_overrides.apply_to_style(style);
         let sz = style.effective_size();
         let lh = style.effective_line_height();
         if text.is_empty() {
@@ -3080,5 +3137,40 @@ mod tests {
             l3.tex_cmds.iter().any(|t| t.uv == entry.uv_array() && t.params[1] == 0.0),
             "expected cached draw to substitute standard Unicode emoji sprite UV"
         );
+    }
+
+    #[test]
+    fn scoped_font_slot_overrides_remap_without_cache_collision_and_restore_cleanly() {
+        let mut engine = test_engine_bundled();
+        let base_style = TextStyle::sans(14.0, Color::WHITE);
+        let overrides = FontSlotOverrides::new()
+            .with_sans(FontFamily::Mono)
+            .with_mono(FontFamily::Custom("alt-mono"));
+
+        let (w_default, _) = engine.measure("HUD 0123", base_style, None);
+        assert!(engine.font_overrides().is_empty());
+
+        let (w_overridden, active_inside) = engine.with_font_overrides(overrides, |eng| {
+            let cur = eng.font_overrides();
+            let (w, _) = eng.measure("HUD 0123", base_style, None);
+            (w, cur)
+        });
+        assert_eq!(active_inside, overrides);
+        assert!(engine.font_overrides().is_empty());
+
+        // Subsequent measurement with original slot still hits its own cache entry cleanly.
+        let _ = engine.take_cache_stats();
+        let (w_after, _) = engine.measure("HUD 0123", base_style, None);
+        assert_eq!(w_default, w_after);
+        assert!(w_overridden > 0.0);
+        assert_eq!(engine.take_cache_stats().shape_hits, 1);
+
+        // And re-entering the override hits its own distinct cached entry without flushing.
+        let _ = engine.take_cache_stats();
+        let w_again = engine.with_font_overrides(overrides, |eng| {
+            eng.measure("HUD 0123", base_style, None).0
+        });
+        assert_eq!(w_overridden, w_again);
+        assert_eq!(engine.take_cache_stats().shape_hits, 1);
     }
 }

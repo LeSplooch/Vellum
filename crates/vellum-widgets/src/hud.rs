@@ -2088,3 +2088,535 @@ pub fn draw_hud_wrapped_text(
     text.draw_wrapped(dl, atlas, content, x, y, mw, style);
     y + h.max(style.effective_line_height()) + gap_after.max(0.0)
 }
+
+/// Lifecycle state of an individual stage inside [`draw_hud_pipeline_stepper`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudPipelineStageState {
+    Pending,
+    Active,
+    Done,
+    Warning,
+    Failed,
+    Skipped,
+}
+
+/// One labeled stage in a horizontal Space-HUD pipeline stepper.
+#[derive(Debug, Clone, Copy)]
+pub struct HudPipelineStep<'a> {
+    pub label: &'a str,
+    pub state: HudPipelineStageState,
+}
+
+impl<'a> HudPipelineStep<'a> {
+    pub const fn new(label: &'a str, state: HudPipelineStageState) -> Self {
+        Self { label, state }
+    }
+}
+
+/// Configuration for [`draw_hud_pipeline_stepper`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudPipelineConfig {
+    pub time_secs: f32,
+    pub animate: bool,
+    pub compact: bool,
+    pub accent_override: Option<Color>,
+    pub highlight_override: Option<Color>,
+}
+
+impl Default for HudPipelineConfig {
+    fn default() -> Self {
+        Self {
+            time_secs: 0.0,
+            animate: true,
+            compact: false,
+            accent_override: None,
+            highlight_override: None,
+        }
+    }
+}
+
+/// Computed stage node rectangles and vertical footprint of [`draw_hud_pipeline_stepper`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudPipelineLayout {
+    pub total_height: f32,
+    pub node_rects: Vec<Rect>,
+}
+
+/// Draws a responsive, chamfered N-stage Space-HUD pipeline stepper (`BRIEF → PENDING → …`)
+/// with lit connecting rails, optional animated energy pulse along active connectors, status
+/// glyphs, and fitted tracked labels below each node.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_pipeline_stepper(
+    dl: &mut DrawList,
+    text: &mut TextEngine,
+    atlas: &mut TextureAtlas,
+    icons: &IconRegistry,
+    theme: &Theme,
+    rect: Rect,
+    steps: &[HudPipelineStep<'_>],
+    config: &HudPipelineConfig,
+) -> HudPipelineLayout {
+    if steps.is_empty() || rect.w < 48.0 || rect.h < 24.0 {
+        return HudPipelineLayout {
+            total_height: 0.0,
+            node_rects: Vec::new(),
+        };
+    }
+
+    let n = steps.len();
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let highlight = config.highlight_override.unwrap_or(theme.palette.warning);
+    let node_sz = if config.compact || rect.w < 300.0 {
+        18.0
+    } else {
+        22.0
+    };
+    let node_y = rect.y + 3.0;
+    let cy = node_y + node_sz * 0.5;
+    let col_w = rect.w / n as f32;
+
+    let stage_color = |st: HudPipelineStageState| -> Color {
+        match st {
+            HudPipelineStageState::Done => theme.palette.success,
+            HudPipelineStageState::Active => accent,
+            HudPipelineStageState::Warning => highlight,
+            HudPipelineStageState::Failed => theme.palette.danger,
+            HudPipelineStageState::Skipped | HudPipelineStageState::Pending => {
+                theme.palette.ink_dim.with_alpha(0.65)
+            }
+        }
+    };
+
+    let mut centers = Vec::with_capacity(n);
+    let mut node_rects = Vec::with_capacity(n);
+    for i in 0..n {
+        let cx = rect.x + col_w * (i as f32 + 0.5);
+        centers.push(cx);
+        node_rects.push(Rect::new(cx - node_sz * 0.5, node_y, node_sz, node_sz));
+    }
+
+    // 1. Connecting rails between consecutive stage nodes
+    for i in 0..n.saturating_sub(1) {
+        let x0 = centers[i] + node_sz * 0.5 + 3.0;
+        let x1 = centers[i + 1] - node_sz * 0.5 - 3.0;
+        if x1 <= x0 + 1.0 {
+            continue;
+        }
+        let left_done = matches!(steps[i].state, HudPipelineStageState::Done);
+        let right_state = steps[i + 1].state;
+        let lit_col = match right_state {
+            HudPipelineStageState::Done => theme.palette.success.with_alpha(0.85),
+            HudPipelineStageState::Active => accent.with_alpha(0.85),
+            HudPipelineStageState::Warning => highlight.with_alpha(0.85),
+            HudPipelineStageState::Failed => theme.palette.danger.with_alpha(0.85),
+            _ if left_done => accent.with_alpha(0.45),
+            _ => accent.with_alpha(0.18),
+        };
+        dl.rect(Rect::new(x0, cy - 1.25, x1 - x0, 2.5), lit_col);
+
+        if config.animate && matches!(right_state, HudPipelineStageState::Active | HudPipelineStageState::Warning) {
+            let phase = (config.time_secs * 0.9 + i as f32 * 0.25).fract();
+            let seg_len = ((x1 - x0) * 0.42).clamp(10.0, 28.0);
+            let px = x0 + phase * ((x1 - x0) - seg_len).max(1.0);
+            dl.line_segment_gradient(
+                px,
+                cy,
+                px + seg_len,
+                cy,
+                2.5,
+                highlight.with_alpha(0.0),
+                highlight.with_alpha(0.95),
+            );
+        }
+    }
+
+    // 2. Stage nodes + fitted labels
+    let label_y = node_y + node_sz + 5.0;
+    let base_lbl_sz = theme.sp(if config.compact || rect.w < 300.0 { 8.6 } else { 9.5 });
+    let mut max_lbl_h = base_lbl_sz * 1.25;
+
+    for (i, step) in steps.iter().enumerate() {
+        let nr = node_rects[i];
+        let col = stage_color(step.state);
+        let is_lit = !matches!(
+            step.state,
+            HudPipelineStageState::Pending | HudPipelineStageState::Skipped
+        );
+
+        if config.animate && matches!(step.state, HudPipelineStageState::Active | HudPipelineStageState::Warning) {
+            let pulse = 0.55 + 0.45 * (config.time_secs * 3.8).sin();
+            dl.chamfer_rect(
+                nr.inset(-3.0),
+                5.5,
+                col.with_alpha(0.16 * pulse),
+                1.0,
+                col.with_alpha(0.45 * pulse),
+                ChamferMask::DIAGONAL,
+            );
+        }
+
+        let fill = if is_lit {
+            theme.palette.card.lerp(col, 0.28)
+        } else {
+            theme.palette.well.with_alpha(0.92)
+        };
+        let border = if is_lit { col } else { accent.with_alpha(0.28) };
+        dl.chamfer_rect(nr, 4.5, fill, if is_lit { 1.3 } else { 1.0 }, border, ChamferMask::DIAGONAL);
+
+        let ico_sz = (node_sz * 0.56).clamp(10.0, 13.0);
+        let ico_r = Rect::new(
+            nr.x + (nr.w - ico_sz) * 0.5,
+            nr.y + (nr.h - ico_sz) * 0.5,
+            ico_sz,
+            ico_sz,
+        );
+        match step.state {
+            HudPipelineStageState::Done => {
+                dl.icon(atlas, icons, IconId::Core(CoreIcon::Check), ico_r, col);
+            }
+            HudPipelineStageState::Failed => {
+                dl.icon(atlas, icons, IconId::Core(CoreIcon::Error), ico_r, col);
+            }
+            HudPipelineStageState::Warning => {
+                dl.icon(atlas, icons, IconId::Core(CoreIcon::Warning), ico_r, col);
+            }
+            HudPipelineStageState::Active => {
+                let d = (node_sz * 0.34).clamp(5.0, 7.5);
+                dl.chamfer_rect(
+                    Rect::new(nr.x + (nr.w - d) * 0.5, nr.y + (nr.h - d) * 0.5, d, d),
+                    1.5,
+                    highlight,
+                    0.0,
+                    Color::TRANSPARENT,
+                    ChamferMask::ALL,
+                );
+            }
+            HudPipelineStageState::Pending | HudPipelineStageState::Skipped => {
+                let d = 4.0;
+                dl.rect(
+                    Rect::new(nr.x + (nr.w - d) * 0.5, nr.y + (nr.h - d) * 0.5, d, d),
+                    col,
+                );
+            }
+        }
+
+        if !step.label.is_empty() {
+            let lbl_col = if is_lit {
+                hud_readable_accent(theme, col, theme.palette.canvas)
+            } else {
+                theme.palette.ink_muted
+            };
+            let base_st = TextStyle::sans_bold(base_lbl_sz, lbl_col).with_letter_spacing(0.75);
+            let max_lbl_w = (col_w - 4.0).max(24.0);
+            let (disp, fitted_st) =
+                fit_hud_single_line(text, step.label, base_st, max_lbl_w, theme.sp(7.8));
+            let (lw, lh) = text.measure(&disp, fitted_st, None);
+            max_lbl_h = max_lbl_h.max(lh);
+            let lx = (centers[i] - lw * 0.5).clamp(rect.x, (rect.right() - lw).max(rect.x));
+            text.draw(dl, atlas, &disp, lx, label_y, None, fitted_st);
+        }
+    }
+
+    HudPipelineLayout {
+        total_height: (label_y + max_lbl_h - rect.y).ceil() + 2.0,
+        node_rects,
+    }
+}
+
+/// Direction and normalized progress (`0.0..=1.0`) for [`draw_hud_portal_overlay`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HudPortalPhase {
+    /// Entering a HUD stage: `0.0` = start of transition, `1.0` = fully locked in.
+    Entering(f32),
+    /// Exiting a HUD stage: `0.0` = just leaving HUD, `1.0` = fully back on destination surface.
+    Exiting(f32),
+}
+
+/// Configuration for [`draw_hud_portal_overlay`].
+#[derive(Debug, Clone, Copy)]
+pub struct HudPortalConfig {
+    pub time_secs: f32,
+    pub reduced_motion: bool,
+    pub accent_override: Option<Color>,
+    pub highlight_override: Option<Color>,
+}
+
+impl Default for HudPortalConfig {
+    fn default() -> Self {
+        Self {
+            time_secs: 0.0,
+            reduced_motion: false,
+            accent_override: None,
+            highlight_override: None,
+        }
+    }
+}
+
+/// Draws a purely visual animated Space-JARVIS portal iris / shutter transition overlay
+/// (zero hitboxes intercepted).
+///
+/// - **Entering:** velvet recess vignette -> expanding FX mode 13 `hud_grid` -> sweeping gold
+///   top telemetry rail lock -> holo-target `draw_hud_brackets` snapping inward onto the viewport
+///   corners -> single crisp vertical scanline pass.
+/// - **Exiting:** brackets drift outward while the grid and top rail fade/retract smoothly.
+/// - **Reduced motion:** collapses cleanly to a subtle canvas crossfade veil with `scan_speed = 0.0`
+///   and zero bracket zoom or scanline sweep.
+pub fn draw_hud_portal_overlay(
+    dl: &mut DrawList,
+    theme: &Theme,
+    rect: Rect,
+    phase: HudPortalPhase,
+    config: &HudPortalConfig,
+) {
+    if rect.w < 16.0 || rect.h < 16.0 {
+        return;
+    }
+
+    let accent = config.accent_override.unwrap_or(theme.palette.primary);
+    let bright = theme.palette.primary_soft;
+    let gold = config.highlight_override.unwrap_or(theme.palette.warning);
+
+    let (entering, raw_p) = match phase {
+        HudPortalPhase::Entering(p) => (true, p),
+        HudPortalPhase::Exiting(p) => (false, p),
+    };
+    let p = if raw_p.is_finite() {
+        raw_p.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if p <= 0.001 || p >= 0.999 {
+        return;
+    }
+
+    dl.push_clip(rect);
+
+    if config.reduced_motion {
+        // Gentle low-alpha crossfade veil with zero sweep, zero zoom, and static grid.
+        let env = (p * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+        dl.rect(rect, theme.palette.canvas.with_alpha(0.24 * env));
+        dl.pop_clip();
+        return;
+    }
+
+    let ease_out = 1.0 - (1.0 - p).powi(3);
+    let ease_in_out = p * p * (3.0 - 2.0 * p);
+
+    if entering {
+        // 1. Brief velvet recess veil fading out as the HUD locks in
+        let recess_a = (1.0 - ease_out).powf(1.3) * 0.42;
+        if recess_a > 0.005 {
+            dl.rect(rect, theme.palette.canvas.with_alpha(recess_a));
+        }
+
+        // 2. Expanding procedural tactical grid burst (FX mode 13)
+        let grid_env = (p * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+        let grid_scale = 0.65 + 0.35 * ease_out;
+        let gw = rect.w * grid_scale;
+        let gh = rect.h * grid_scale;
+        let grid_r = Rect::new(
+            rect.x + (rect.w - gw) * 0.5,
+            rect.y + (rect.h - gh) * 0.5,
+            gw,
+            gh,
+        );
+        dl.hud_grid(
+            grid_r,
+            44.0,
+            0.0,
+            0.35 * grid_env,
+            accent.with_alpha(0.22 * grid_env),
+            bright.with_alpha(0.18 * grid_env),
+        );
+
+        // 3. Sweeping gold top rail locking from center outward across the viewport top
+        let rail_w = rect.w * ease_out;
+        let rail_r = Rect::new(rect.x + (rect.w - rail_w) * 0.5, rect.y, rail_w, 3.0);
+        draw_hud_top_rail(
+            dl,
+            rail_r,
+            accent.with_alpha(0.85 * (1.0 - p * 0.35)),
+            gold.with_alpha(0.95 * (1.0 - p * 0.25)),
+            config.time_secs,
+            true,
+        );
+
+        // 4. Four holo-target brackets snapping inward onto the viewport corners
+        let bracket_inset = 6.0 - 26.0 * (1.0 - ease_out);
+        let bracket_a = ((p / 0.25).min(1.0) * (1.0 - ((p - 0.72) / 0.28).clamp(0.0, 1.0)))
+            .clamp(0.0, 1.0);
+        if bracket_a > 0.01 {
+            draw_hud_brackets(
+                dl,
+                rect.inset(bracket_inset),
+                20.0 + 8.0 * (1.0 - ease_out),
+                2.0,
+                bright.with_alpha(0.88 * bracket_a),
+                Some(gold.with_alpha(0.95 * bracket_a)),
+            );
+        }
+
+        // 5. Single crisp vertical scanline laser sweep from top to bottom
+        let scan_t = ((p - 0.08) / 0.78).clamp(0.0, 1.0);
+        if scan_t > 0.005 && scan_t < 0.995 {
+            let scan_env = (scan_t * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+            let sy = rect.y + ease_in_out * rect.h;
+            let trail_h = 34.0;
+            dl.rect_gradient(
+                Rect::new(rect.x, (sy - trail_h).max(rect.y), rect.w, trail_h.min(sy - rect.y).max(0.0)),
+                0.0,
+                accent.with_alpha(0.0),
+                accent.with_alpha(0.24 * scan_env),
+            );
+            dl.line_segment(
+                rect.x,
+                sy,
+                rect.right(),
+                sy,
+                2.0,
+                gold.lerp(bright, 0.45).with_alpha(0.90 * scan_env),
+            );
+        }
+    } else {
+        // Exiting: brackets drift outward while grid & top rail retract and fade smoothly
+        let rem = (1.0 - ease_out).clamp(0.0, 1.0);
+        if rem > 0.01 {
+            dl.hud_grid(
+                rect,
+                48.0,
+                0.0,
+                0.24 * rem,
+                accent.with_alpha(0.16 * rem),
+                bright.with_alpha(0.12 * rem),
+            );
+
+            let rail_w = rect.w * rem;
+            if rail_w > 8.0 {
+                draw_hud_top_rail(
+                    dl,
+                    Rect::new(rect.x + (rect.w - rail_w) * 0.5, rect.y, rail_w, 2.5),
+                    accent.with_alpha(0.70 * rem),
+                    gold.with_alpha(0.82 * rem),
+                    config.time_secs,
+                    false,
+                );
+            }
+
+            let out_inset = 6.0 - 28.0 * ease_out;
+            draw_hud_brackets(
+                dl,
+                rect.inset(out_inset),
+                18.0,
+                1.8,
+                bright.with_alpha(0.78 * rem),
+                Some(gold.with_alpha(0.85 * rem)),
+            );
+        }
+    }
+
+    dl.pop_clip();
+}
+
+#[cfg(test)]
+mod hud_stepper_portal_tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_stepper_lays_out_non_overlapping_nodes_at_desktop_and_mobile() {
+        let mut text = TextEngine::default();
+        let mut atlas = TextureAtlas::new(512, 512);
+        let icons = IconRegistry::new();
+        let theme = Theme::jarvis_ai_active();
+        let steps = [
+            HudPipelineStep::new("BRIEF", HudPipelineStageState::Done),
+            HudPipelineStep::new("PENDING", HudPipelineStageState::Done),
+            HudPipelineStep::new("LAUNCH", HudPipelineStageState::Done),
+            HudPipelineStep::new("RUNNING", HudPipelineStageState::Active),
+            HudPipelineStep::new("SHIPPED", HudPipelineStageState::Pending),
+        ];
+
+        for width in [260.0_f32, 360.0, 640.0] {
+            let mut dl = DrawList::new(width, 200.0, 1.0);
+            let layout = draw_hud_pipeline_stepper(
+                &mut dl,
+                &mut text,
+                &mut atlas,
+                &icons,
+                &theme,
+                Rect::new(10.0, 10.0, width - 20.0, 64.0),
+                &steps,
+                &HudPipelineConfig {
+                    time_secs: 1.25,
+                    animate: true,
+                    compact: width < 320.0,
+                    ..HudPipelineConfig::default()
+                },
+            );
+            assert_eq!(layout.node_rects.len(), 5);
+            assert!(layout.total_height >= 30.0 && layout.total_height <= 64.0);
+            for pair in layout.node_rects.windows(2) {
+                assert!(
+                    pair[0].right() <= pair[1].x + 0.5,
+                    "nodes overlap at width {width}: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert!(!dl.fx_cmds.is_empty(), "expected chamfered node FX commands");
+        }
+    }
+
+    #[test]
+    fn portal_overlay_handles_enter_exit_and_reduced_motion() {
+        let theme = Theme::jarvis_calm();
+        let vp = Rect::new(0.0, 0.0, 1280.0, 800.0);
+
+        let mut dl_enter = DrawList::new(1280.0, 800.0, 1.0);
+        draw_hud_portal_overlay(
+            &mut dl_enter,
+            &theme,
+            vp,
+            HudPortalPhase::Entering(0.45),
+            &HudPortalConfig {
+                time_secs: 0.45,
+                reduced_motion: false,
+                ..HudPortalConfig::default()
+            },
+        );
+        assert!(
+            dl_enter.fx_cmds.iter().any(|fx| (fx.params[0] - 13.0).abs() < 0.01),
+            "entering portal should emit FX mode 13 hud_grid"
+        );
+        assert!(
+            dl_enter.fx_cmds.iter().any(|fx| (fx.params[0] - 10.0).abs() < 0.01),
+            "entering portal should emit scanline pass"
+        );
+
+        let mut dl_exit = DrawList::new(1280.0, 800.0, 1.0);
+        draw_hud_portal_overlay(
+            &mut dl_exit,
+            &theme,
+            vp,
+            HudPortalPhase::Exiting(0.40),
+            &HudPortalConfig::default(),
+        );
+        assert!(!dl_exit.is_empty());
+
+        let mut dl_rm = DrawList::new(1280.0, 800.0, 1.0);
+        draw_hud_portal_overlay(
+            &mut dl_rm,
+            &theme,
+            vp,
+            HudPortalPhase::Entering(0.50),
+            &HudPortalConfig {
+                reduced_motion: true,
+                ..HudPortalConfig::default()
+            },
+        );
+        assert!(
+            dl_rm.fx_cmds.is_empty(),
+            "reduced-motion portal must emit only a subtle crossfade veil with no sweep/grid FX"
+        );
+        assert_eq!(dl_rm.sdf_cmds.len(), 1);
+    }
+}

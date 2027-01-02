@@ -133,6 +133,97 @@ pub enum FontFamily {
     Custom(&'static str),
 }
 
+/// Scoped per-slot [`FontFamily`] overrides applied on a [`crate::TextEngine`] without mutating
+/// global [`FontRegistry`] defaults or flushing shaping/measurement caches.
+///
+/// Useful when an application renders a specialized sub-surface (such as a Space-JARVIS HUD deck)
+/// in dedicated geometric/tabular fonts while keeping its surrounding chrome on its primary fonts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct FontSlotOverrides {
+    pub sans: Option<FontFamily>,
+    pub serif: Option<FontFamily>,
+    pub mono: Option<FontFamily>,
+    pub hand: Option<FontFamily>,
+}
+
+impl FontSlotOverrides {
+    pub const fn new() -> Self {
+        Self {
+            sans: None,
+            serif: None,
+            mono: None,
+            hand: None,
+        }
+    }
+
+    pub const fn with_sans(mut self, family: FontFamily) -> Self {
+        self.sans = Some(family);
+        self
+    }
+
+    pub const fn with_serif(mut self, family: FontFamily) -> Self {
+        self.serif = Some(family);
+        self
+    }
+
+    pub const fn with_mono(mut self, family: FontFamily) -> Self {
+        self.mono = Some(family);
+        self
+    }
+
+    pub const fn with_hand(mut self, family: FontFamily) -> Self {
+        self.hand = Some(family);
+        self
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.sans.is_none()
+            && self.serif.is_none()
+            && self.mono.is_none()
+            && self.hand.is_none()
+    }
+
+    #[inline]
+    pub const fn resolve_family(&self, family: FontFamily) -> FontFamily {
+        match family {
+            FontFamily::Sans => match self.sans {
+                Some(f) => f,
+                None => family,
+            },
+            FontFamily::Serif => match self.serif {
+                Some(f) => f,
+                None => family,
+            },
+            FontFamily::SerifItalic => match self.serif {
+                Some(FontFamily::Serif) | None => family,
+                Some(f) => f,
+            },
+            FontFamily::Mono => match self.mono {
+                Some(f) => f,
+                None => family,
+            },
+            FontFamily::Hand => match self.hand {
+                Some(f) => f,
+                None => family,
+            },
+            FontFamily::Custom(_) => family,
+        }
+    }
+
+    #[inline]
+    pub const fn apply_to_style(&self, mut style: crate::layout_hit::TextStyle) -> crate::layout_hit::TextStyle {
+        if self.is_empty() {
+            return style;
+        }
+        if matches!(style.family, FontFamily::SerifItalic) && self.serif.is_some() {
+            style.italic = true;
+        }
+        style.family = self.resolve_family(style.family);
+        style
+    }
+}
+
 impl FontFamily {
     /// Converts this lightweight selector into an owned [`FontSlot`].
     pub fn to_slot(self) -> FontSlot {

@@ -18,8 +18,8 @@ pub mod sprites;
 pub use engine::TextEngine;
 pub use font_config::{
     ANDROID_TARGETED_FONT_PATHS, FamilyCapabilities, FontConfig, FontData, FontFaceBytes,
-    FontFamily, FontRegistry, FontSlot, IOS_TARGETED_FONT_PATHS, ResolvedFaceAttrs,
-    SYSTEM_COLOR_EMOJI_FAMILIES,
+    FontFamily, FontRegistry, FontSlot, FontSlotOverrides, IOS_TARGETED_FONT_PATHS,
+    ResolvedFaceAttrs, SYSTEM_COLOR_EMOJI_FAMILIES,
 };
 pub use layout_hit::{
     MultilineCursorLayout, MultilineHitMap, SingleLineHitMap, SpanRect, TextCacheStats,
