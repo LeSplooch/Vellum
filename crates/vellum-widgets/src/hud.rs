@@ -298,7 +298,7 @@ pub fn draw_hud_panel(
     let title_x = rect.x + pad_x;
     let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
     let title_col = hud_readable_accent(theme, title_cand, theme.palette.card);
-    let title_style = TextStyle::sans_bold(theme.sp(11.5), title_col).with_letter_spacing(1.4);
+    let title_style = TextStyle::display_bold(theme.sp(11.5), title_col).with_letter_spacing(1.4);
     let has_hatches = config.show_header_hatches && rect.w >= 160.0;
     let hatches_reserve = if has_hatches { 48.0 } else { 0.0 };
     let avail_title_w = (rect.w - pad_x * 2.0 - hatches_reserve).max(40.0);
@@ -441,7 +441,7 @@ pub fn draw_hud_panel_begin(
         let title_x = x + pad_x;
         let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
         let title_col = hud_readable_accent(theme, title_cand, theme.palette.card);
-        let title_style = TextStyle::sans_bold(theme.sp(11.0), title_col).with_letter_spacing(1.3);
+        let title_style = TextStyle::display_bold(theme.sp(11.0), title_col).with_letter_spacing(1.3);
         let (_, th) = text.measure(config.title, title_style, None);
         let max_title_w = if config.show_header_hatches && w >= 160.0 {
             (w - pad_x * 2.0 - 48.0).max(40.0)
@@ -547,7 +547,7 @@ pub fn measure_hud_badge(
     label: &str,
     has_icon: bool,
 ) -> Size {
-    let st = TextStyle::sans_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
+    let st = TextStyle::display_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
     let (tw, th) = if label.is_empty() {
         (0.0, st.effective_line_height())
     } else {
@@ -608,7 +608,7 @@ pub fn draw_hud_badge(
     };
 
     if !label.is_empty() {
-        let st = TextStyle::sans_bold(theme.sp(10.5), fg).with_letter_spacing(1.1);
+        let st = TextStyle::display_bold(theme.sp(10.5), fg).with_letter_spacing(1.1);
         let (_, th) = text.measure(label, st, None);
         text.draw(dl, atlas, label, text_x, rect.y + (rect.h - th) * 0.5, None, st);
     }
@@ -636,7 +636,7 @@ pub fn draw_hud_badge_fitted(
     let chrome_w = 18.0 + lead + gap;
     let max_w = max_width.max(28.0);
     let max_lbl_w = (max_w - chrome_w).max(12.0);
-    let base_st = TextStyle::sans_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
+    let base_st = TextStyle::display_bold(theme.sp(10.5), Color::TRANSPARENT).with_letter_spacing(1.1);
     let (disp, fitted_st) = if label.is_empty() {
         (String::new(), base_st)
     } else {
@@ -1030,7 +1030,7 @@ pub fn draw_hud_reactor(
 
     // 7. Center telemetry readout (Title / Hero Value / Sub) — bounded strictly inside core disc
     let title_col = hud_readable_accent(theme, gold, theme.palette.canvas);
-    let title_st = TextStyle::sans_bold(
+    let title_st = TextStyle::display_bold(
         theme.sp(if compact { 8.2 } else { 9.8 }),
         title_col,
     )
@@ -1352,7 +1352,7 @@ pub fn draw_hud_button_anim(
     }
     .mul_alpha(alpha_mul);
 
-    let st = TextStyle::sans_bold(theme.sp(config.font_size), fg)
+    let st = TextStyle::display_bold(theme.sp(config.font_size), fg)
         .with_letter_spacing(config.letter_spacing);
     let icon_sz = (r.h * 0.44).clamp(12.0, 15.0);
     let (tw, th) = if label.is_empty() {
@@ -1540,8 +1540,8 @@ pub fn draw_hud_callout(
     let text_w = (w - pad_x * 2.0 - 22.0).max(40.0);
 
     let title_col = hud_readable_accent(theme, accent, bg);
-    let title_st = TextStyle::sans_bold(theme.sp(12.5), title_col);
-    let body_st = TextStyle::sans(theme.sp(12.0), contrasting_ink(theme, bg));
+    let title_st = TextStyle::display_bold(theme.sp(12.0), title_col).with_letter_spacing(0.8);
+    let body_st = TextStyle::prose(theme.sp(13.5), contrasting_ink(theme, bg));
 
     let (_, th) = if title.is_empty() {
         (0.0, 0.0)
@@ -1848,7 +1848,7 @@ pub fn layout_hud_chip_strip(
     let pad_x = config.pad_x.max(6.0);
     let min_w = config.min_chip_width.max(16.0);
     let icon_sz = (chip_h * 0.44).clamp(12.0, 15.0);
-    let st = TextStyle::sans_bold(theme.sp(config.font_size), Color::TRANSPARENT)
+    let st = TextStyle::display_bold(theme.sp(config.font_size), Color::TRANSPARENT)
         .with_letter_spacing(config.letter_spacing);
 
     let mut rects = Vec::with_capacity(items.len());
@@ -2157,7 +2157,7 @@ pub fn draw_hud_drawer(
             let title_cand = config.accent_override.unwrap_or(theme.palette.primary_soft);
             let title_col = hud_readable_accent(theme, title_cand, fill);
             let title_style =
-                TextStyle::sans_bold(theme.sp(11.5), title_col).with_letter_spacing(1.3);
+                TextStyle::display_bold(theme.sp(11.5), title_col).with_letter_spacing(1.3);
             let avail_title_w =
                 (drawer_rect.w - pad_x * 2.0 - close_reserve - hatches_reserve).max(40.0);
             let disp_title =
@@ -2468,7 +2468,7 @@ pub fn draw_hud_pipeline_stepper(
                 theme.palette.ink_muted
             };
             let is_tight = config.compact || rect.w < 300.0;
-            let base_st = TextStyle::sans_bold(base_lbl_sz, lbl_col)
+            let base_st = TextStyle::display_bold(base_lbl_sz, lbl_col)
                 .with_letter_spacing(if is_tight { 0.35 } else { 0.75 });
             let max_lbl_w = (col_w - 4.0).max(24.0);
             let floor_sz = theme.sp(if is_tight { 6.8 } else { 7.8 });
@@ -2680,6 +2680,15 @@ pub fn draw_hud_portal_overlay(
 
     dl.pop_clip();
 }
+
+pub use crate::hud_workbench::{
+    HudChecklistConfig, HudChecklistItem, HudChecklistLayout, HudChecklistStatus, HudDiffLine,
+    HudDiffLineKind, HudDiffLineOwned, HudDiffViewerConfig, HudDiffViewerLayout,
+    HudInspectorRowConfig, HudKvGridConfig, HudKvItem, HudPreviewBannerConfig,
+    HudPreviewBannerLayout, HudTabBarConfig, HudTabBarLayout, HudTabItem, draw_hud_checklist,
+    draw_hud_completion_pulse, draw_hud_diff_viewer, draw_hud_inspector_row, draw_hud_kv_grid,
+    draw_hud_preview_banner, draw_hud_tab_bar, parse_unified_diff,
+};
 
 #[cfg(test)]
 mod hud_stepper_portal_tests {

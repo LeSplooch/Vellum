@@ -117,6 +117,81 @@ impl TextStyle {
         }
     }
 
+    /// Readable long-form body prose (`Sans`, `weight = 400`, `line_height = size * 1.50`).
+    pub const fn prose(size: f32, color: Color) -> Self {
+        Self {
+            family: FontFamily::Sans,
+            size,
+            line_height: size * 1.50,
+            weight: 400,
+            italic: false,
+            color,
+            underline: false,
+            strikethrough: false,
+            letter_spacing: 0.0,
+        }
+    }
+
+    /// Regular display/HUD chrome slot (`weight = 400`, falls back to `Sans` when unset).
+    pub const fn display(size: f32, color: Color) -> Self {
+        Self {
+            family: FontFamily::Display,
+            size,
+            line_height: size * 1.28,
+            weight: 400,
+            italic: false,
+            color,
+            underline: false,
+            strikethrough: false,
+            letter_spacing: 0.0,
+        }
+    }
+
+    /// Medium display/HUD chrome slot (`weight = 500`, falls back to `Sans` when unset).
+    pub const fn display_medium(size: f32, color: Color) -> Self {
+        Self {
+            family: FontFamily::Display,
+            size,
+            line_height: size * 1.28,
+            weight: 500,
+            italic: false,
+            color,
+            underline: false,
+            strikethrough: false,
+            letter_spacing: 0.0,
+        }
+    }
+
+    /// Semibold display/HUD chrome slot (`weight = 600`, falls back to `Sans` when unset).
+    pub const fn display_semibold(size: f32, color: Color) -> Self {
+        Self {
+            family: FontFamily::Display,
+            size,
+            line_height: size * 1.26,
+            weight: 600,
+            italic: false,
+            color,
+            underline: false,
+            strikethrough: false,
+            letter_spacing: 0.0,
+        }
+    }
+
+    /// Bold display/HUD chrome slot (`weight = 700`, falls back to `Sans` when unset).
+    pub const fn display_bold(size: f32, color: Color) -> Self {
+        Self {
+            family: FontFamily::Display,
+            size,
+            line_height: size * 1.24,
+            weight: 700,
+            italic: false,
+            color,
+            underline: false,
+            strikethrough: false,
+            letter_spacing: 0.0,
+        }
+    }
+
     /// Upright serif (`weight = 400`, `line_height = size * 1.30`).
     pub const fn serif(size: f32, color: Color) -> Self {
         Self {

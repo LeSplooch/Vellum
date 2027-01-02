@@ -115,6 +115,7 @@ impl From<Cow<'static, [u8]>> for FontData {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FontSlot {
     Sans,
+    Display,
     Serif,
     Mono,
     Hand,
@@ -126,6 +127,9 @@ pub enum FontSlot {
 pub enum FontFamily {
     #[default]
     Sans,
+    /// Display/HUD chrome family (headers, badges, tabs, kickers). Falls back to [`Self::Sans`]
+    /// when no dedicated display font or [`FontSlotOverrides::display`] override is configured.
+    Display,
     Serif,
     SerifItalic,
     Mono,
@@ -137,10 +141,12 @@ pub enum FontFamily {
 /// global [`FontRegistry`] defaults or flushing shaping/measurement caches.
 ///
 /// Useful when an application renders a specialized sub-surface (such as a Space-JARVIS HUD deck)
-/// in dedicated geometric/tabular fonts while keeping its surrounding chrome on its primary fonts.
+/// in dedicated geometric display & tabular mono fonts while keeping body prose on its readable
+/// humanist `Sans` face.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct FontSlotOverrides {
     pub sans: Option<FontFamily>,
+    pub display: Option<FontFamily>,
     pub serif: Option<FontFamily>,
     pub mono: Option<FontFamily>,
     pub hand: Option<FontFamily>,
@@ -150,6 +156,7 @@ impl FontSlotOverrides {
     pub const fn new() -> Self {
         Self {
             sans: None,
+            display: None,
             serif: None,
             mono: None,
             hand: None,
@@ -158,6 +165,11 @@ impl FontSlotOverrides {
 
     pub const fn with_sans(mut self, family: FontFamily) -> Self {
         self.sans = Some(family);
+        self
+    }
+
+    pub const fn with_display(mut self, family: FontFamily) -> Self {
+        self.display = Some(family);
         self
     }
 
@@ -179,6 +191,7 @@ impl FontSlotOverrides {
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.sans.is_none()
+            && self.display.is_none()
             && self.serif.is_none()
             && self.mono.is_none()
             && self.hand.is_none()
@@ -190,6 +203,13 @@ impl FontSlotOverrides {
             FontFamily::Sans => match self.sans {
                 Some(f) => f,
                 None => family,
+            },
+            FontFamily::Display => match self.display {
+                Some(f) => f,
+                None => match self.sans {
+                    Some(f) => f,
+                    None => family,
+                },
             },
             FontFamily::Serif => match self.serif {
                 Some(f) => f,
@@ -229,6 +249,7 @@ impl FontFamily {
     pub fn to_slot(self) -> FontSlot {
         match self {
             Self::Sans => FontSlot::Sans,
+            Self::Display => FontSlot::Display,
             Self::Serif | Self::SerifItalic => FontSlot::Serif,
             Self::Mono => FontSlot::Mono,
             Self::Hand => FontSlot::Hand,
@@ -255,6 +276,7 @@ impl FontFamily {
                 mix(&mut h, &[5]);
                 mix(&mut h, name.as_bytes());
             }
+            Self::Display => mix(&mut h, &[6]),
         }
         h
     }
@@ -338,6 +360,8 @@ pub struct FontConfig {
     pub locale: String,
     /// Preferred family name for [`FontSlot::Sans`] (falls back to generic sans-serif if unset).
     pub default_sans_name: Option<String>,
+    /// Preferred family name for [`FontSlot::Display`] (falls back to [`FontSlot::Sans`] if unset).
+    pub default_display_name: Option<String>,
     /// Preferred family name for [`FontSlot::Serif`] (falls back to generic serif if unset).
     pub default_serif_name: Option<String>,
     /// Preferred family name for [`FontSlot::Mono`] (falls back to generic monospace if unset).
@@ -370,6 +394,7 @@ impl FontConfig {
             load_system_fonts: true,
             locale: "en-US".to_string(),
             default_sans_name: None,
+            default_display_name: None,
             default_serif_name: None,
             default_mono_name: None,
             default_hand_name: None,
@@ -401,6 +426,11 @@ impl FontConfig {
 
     pub fn with_sans_name(mut self, name: impl Into<String>) -> Self {
         self.default_sans_name = Some(name.into());
+        self
+    }
+
+    pub fn with_display_name(mut self, name: impl Into<String>) -> Self {
+        self.default_display_name = Some(name.into());
         self
     }
 
@@ -572,6 +602,7 @@ impl FamilyCapabilities {
 #[derive(Debug, Clone, Default)]
 pub struct FontRegistry {
     sans_family: Option<String>,
+    display_family: Option<String>,
     serif_family: Option<String>,
     mono_family: Option<String>,
     hand_family: Option<String>,
@@ -771,6 +802,13 @@ impl FontRegistry {
             &registry.aliases,
             Some(Family::SansSerif),
         );
+        registry.display_family = resolve_slot_name(
+            &db,
+            config.default_display_name.as_deref(),
+            registry.display_family.as_deref(),
+            &registry.aliases,
+            None,
+        );
         registry.serif_family = resolve_slot_name(
             &db,
             config.default_serif_name.as_deref(),
@@ -820,6 +858,11 @@ impl FontRegistry {
                     self.sans_family = Some(family_name.to_string());
                 }
             }
+            FontSlot::Display => {
+                if self.display_family.is_none() {
+                    self.display_family = Some(family_name.to_string());
+                }
+            }
             FontSlot::Serif => {
                 if self.serif_family.is_none() {
                     self.serif_family = Some(family_name.to_string());
@@ -848,6 +891,7 @@ impl FontRegistry {
         let mut names: Vec<String> = Vec::new();
         for n in [
             &self.sans_family,
+            &self.display_family,
             &self.serif_family,
             &self.mono_family,
             &self.hand_family,
@@ -908,6 +952,9 @@ impl FontRegistry {
                     self.sans_family = Some(fam.clone());
                     db.set_sans_serif_family(&fam);
                 }
+                FontSlot::Display => {
+                    self.display_family = Some(fam.clone());
+                }
                 FontSlot::Serif => {
                     self.serif_family = Some(fam.clone());
                     db.set_serif_family(&fam);
@@ -946,6 +993,12 @@ impl FontRegistry {
         let want_italic = italic || family == FontFamily::SerifItalic;
         let (resolved_name, generic_fallback): (Option<&'a str>, Family<'a>) = match family {
             FontFamily::Sans => (self.sans_family.as_deref(), Family::SansSerif),
+            FontFamily::Display => (
+                self.display_family
+                    .as_deref()
+                    .or(self.sans_family.as_deref()),
+                Family::SansSerif,
+            ),
             FontFamily::Serif | FontFamily::SerifItalic => {
                 (self.serif_family.as_deref(), Family::Serif)
             }
@@ -1006,6 +1059,13 @@ impl FontRegistry {
     }
 
     #[inline]
+    pub fn display_family(&self) -> Option<&str> {
+        self.display_family
+            .as_deref()
+            .or(self.sans_family.as_deref())
+    }
+
+    #[inline]
     pub fn serif_family(&self) -> Option<&str> {
         self.serif_family.as_deref()
     }
@@ -1029,6 +1089,7 @@ impl FontRegistry {
     pub fn slot_family(&self, slot: &FontSlot) -> Option<&str> {
         match slot {
             FontSlot::Sans => self.sans_family(),
+            FontSlot::Display => self.display_family(),
             FontSlot::Serif => self.serif_family(),
             FontSlot::Mono => self.mono_family(),
             FontSlot::Hand => self.hand_family(),

@@ -16,6 +16,7 @@ pub mod control_state;
 pub mod controls;
 pub mod data_table;
 pub mod hud;
+pub mod hud_workbench;
 pub mod overlay_geom;
 pub mod overlays;
 pub mod scroll;
@@ -49,17 +50,22 @@ pub use command_palette::{
     handle_command_palette_event,
 };
 pub use hud::{
-    ChamferMask, HudButtonConfig, HudChipItem, HudChipStripConfig, HudChipStripLayout,
-    HudDrawerConfig, HudDrawerLayout, HudMeterConfig, HudPanelConfig, HudPanelSpan,
-    HudPipelineConfig, HudPipelineLayout, HudPipelineStageState, HudPipelineStep,
-    HudPortalConfig, HudPortalPhase, HudReactorConfig, RadarBlip, draw_hud_accordion,
-    draw_hud_anchor_grid, draw_hud_badge, draw_hud_badge_fitted, draw_hud_brackets, draw_hud_button,
-    draw_hud_button_anim, draw_hud_callout, draw_hud_chip_strip, draw_hud_drawer, draw_hud_kbd,
-    draw_hud_meter, draw_hud_panel, draw_hud_panel_begin, draw_hud_panel_end,
-    draw_hud_pipeline_stepper, draw_hud_portal_overlay, draw_hud_reactor, draw_hud_scrollbar,
-    draw_hud_sort_indicator, draw_hud_spotlight, draw_hud_spotlight_masked, draw_hud_top_rail,
-    draw_hud_virtual_list,
-    draw_hud_wrapped_text, fit_hud_single_line, layout_hud_chip_strip, measure_hud_badge,
+    ChamferMask, HudButtonConfig, HudChecklistConfig, HudChecklistItem, HudChecklistLayout,
+    HudChecklistStatus, HudChipItem, HudChipStripConfig, HudChipStripLayout, HudDiffLine,
+    HudDiffLineKind, HudDiffLineOwned, HudDiffViewerConfig, HudDiffViewerLayout, HudDrawerConfig,
+    HudDrawerLayout, HudInspectorRowConfig, HudKvGridConfig, HudKvItem, HudMeterConfig,
+    HudPanelConfig, HudPanelSpan, HudPipelineConfig, HudPipelineLayout, HudPipelineStageState,
+    HudPipelineStep, HudPortalConfig, HudPortalPhase, HudPreviewBannerConfig,
+    HudPreviewBannerLayout, HudReactorConfig, HudTabBarConfig, HudTabBarLayout, HudTabItem,
+    RadarBlip, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge, draw_hud_badge_fitted,
+    draw_hud_brackets, draw_hud_button, draw_hud_button_anim, draw_hud_callout, draw_hud_checklist,
+    draw_hud_chip_strip, draw_hud_completion_pulse, draw_hud_diff_viewer, draw_hud_drawer,
+    draw_hud_inspector_row, draw_hud_kbd, draw_hud_kv_grid, draw_hud_meter, draw_hud_panel,
+    draw_hud_panel_begin, draw_hud_panel_end, draw_hud_pipeline_stepper, draw_hud_portal_overlay,
+    draw_hud_preview_banner, draw_hud_reactor, draw_hud_scrollbar, draw_hud_sort_indicator,
+    draw_hud_spotlight, draw_hud_spotlight_masked, draw_hud_tab_bar, draw_hud_top_rail,
+    draw_hud_virtual_list, draw_hud_wrapped_text, fit_hud_single_line, layout_hud_chip_strip,
+    measure_hud_badge, parse_unified_diff,
 };
 pub use control_state::{
     CheckboxState, SliderConfig, SliderState, ToggleState, draw_checkbox_box, draw_progress_bar,

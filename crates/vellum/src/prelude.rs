@@ -36,8 +36,8 @@ pub use vellum_render::{
 };
 
 pub use vellum_text::{
-    FontConfig, FontFaceBytes, FontFamily, FontRegistry, FontSlot, TextEngine, TextHighlight,
-    TextStyle,
+    FontConfig, FontFaceBytes, FontFamily, FontRegistry, FontSlot, FontSlotOverrides, TextEngine,
+    TextHighlight, TextStyle,
 };
 
 pub use vellum_widgets::{
@@ -48,9 +48,14 @@ pub use vellum_widgets::{
     ComposerAction, ComposerPillConfig, ComposerPillRects, ContextMenuItem, DeviceKind,
     DEFAULT_TOUCH_SLOP, DialogAction, DialogConfig, DialogRects, DropdownOption, DropdownState,
     EmptyStateConfig, ErrorStateConfig, FreshnessState,
-    HorizontalBarChartConfig, HoverPillTracker, HudButtonConfig, HudChipItem, HudChipStripConfig,
-    HudChipStripLayout, HudDrawerConfig, HudDrawerLayout, HudMeterConfig, HudPanelConfig,
-    HudPanelSpan, HudReactorConfig, InlineHighlightSpan, KpiItem, PROSE_MAX_MEASURE_DP,
+    HorizontalBarChartConfig, HoverPillTracker, HudButtonConfig, HudChecklistConfig,
+    HudChecklistItem, HudChecklistLayout, HudChecklistStatus, HudChipItem, HudChipStripConfig,
+    HudChipStripLayout, HudDiffLine, HudDiffLineKind, HudDiffLineOwned, HudDiffViewerConfig,
+    HudDiffViewerLayout, HudDrawerConfig, HudDrawerLayout, HudInspectorRowConfig, HudKvGridConfig,
+    HudKvItem, HudMeterConfig, HudPanelConfig, HudPanelSpan, HudPipelineConfig, HudPipelineLayout,
+    HudPipelineStageState, HudPipelineStep, HudPortalConfig, HudPortalPhase,
+    HudPreviewBannerConfig, HudPreviewBannerLayout, HudReactorConfig, HudTabBarConfig,
+    HudTabBarLayout, HudTabItem, InlineHighlightSpan, KpiItem, PROSE_MAX_MEASURE_DP,
     PopoverConfig, PopoverPlacement,
     ProgressRingConfig, RadarBlip, RadialGaugeConfig, ScrollAlign, ScrollArea, ScrollAreaConfig,
     ScrollAreaLayout, ScrollAreaState, SeverityTone, SliderConfig, SliderState, SortDirection,
@@ -68,10 +73,12 @@ pub use vellum_widgets::{
     draw_empty_state, draw_error_state, draw_focus_ring, draw_freshness_badge,
     draw_horizontal_bar_chart, draw_hud_accordion, draw_hud_anchor_grid, draw_hud_badge,
     draw_hud_badge_fitted,
-    draw_hud_brackets, draw_hud_button, draw_hud_button_anim, draw_hud_callout,
-    draw_hud_chip_strip, draw_hud_drawer, draw_hud_kbd, draw_hud_meter, draw_hud_panel,
-    draw_hud_panel_begin, draw_hud_panel_end, draw_hud_reactor, draw_hud_scrollbar,
-    draw_hud_sort_indicator, draw_hud_spotlight, draw_hud_spotlight_masked, draw_hud_top_rail,
+    draw_hud_brackets, draw_hud_button, draw_hud_button_anim, draw_hud_callout, draw_hud_checklist,
+    draw_hud_chip_strip, draw_hud_completion_pulse, draw_hud_diff_viewer, draw_hud_drawer,
+    draw_hud_inspector_row, draw_hud_kbd, draw_hud_kv_grid, draw_hud_meter, draw_hud_panel,
+    draw_hud_panel_begin, draw_hud_panel_end, draw_hud_pipeline_stepper, draw_hud_portal_overlay,
+    draw_hud_preview_banner, draw_hud_reactor, draw_hud_scrollbar, draw_hud_sort_indicator,
+    draw_hud_spotlight, draw_hud_spotlight_masked, draw_hud_tab_bar, draw_hud_top_rail,
     draw_hud_virtual_list,
     draw_hud_wrapped_text, draw_interactive_surface, draw_kpi_strip, draw_panel,
     draw_panel_with_radii, draw_particles, draw_pill, draw_popover, draw_popover_with_config,
@@ -86,7 +93,8 @@ pub use vellum_widgets::{
     handle_dropdown_event, handle_slider_event, handle_tabs_event, hit_test_table_header,
     layout_color_picker, layout_dialog, layout_dropdown_menu, layout_hud_chip_strip, layout_tabs,
     measure_badge, measure_composer_height, measure_hud_badge, measure_status_pill,
-    measure_text_input_height, style_body, style_body_sm, style_caption, style_display, style_h1,
+    measure_text_input_height, parse_unified_diff, style_body, style_body_sm, style_caption,
+    style_display, style_h1,
     style_h2, style_h3, style_metric, style_micro, style_mono, style_overline,
 };
 
