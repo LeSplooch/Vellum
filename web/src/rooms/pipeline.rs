@@ -156,24 +156,24 @@ pub fn render(
         ),
         (
             "CULLING & BATCHER",
-            "0-alpha culled · 64-batch flat scratch".into(),
+            if mobile {
+                "0-alpha · 64-batch flat".into()
+            } else {
+                "0-alpha culled · 64-batch flat scratch".into()
+            },
             muted,
         ),
     ];
     let mut sy = stats_well.y + 10.0;
     for (k, v, col) in rows {
-        text.draw(
-            dl,
-            atlas,
-            k,
-            stats_well.x + 12.0,
-            sy,
-            None,
-            TextStyle::sans_bold(10.0, muted).with_letter_spacing(0.7),
-        );
+        let ks = TextStyle::sans_bold(10.0, muted).with_letter_spacing(0.7);
+        let (kw, _) = text.measure(k, ks, None);
+        text.draw(dl, atlas, k, stats_well.x + 12.0, sy, None, ks);
         let vs = mono_style(11.0, 600, col);
-        let (vw, _) = text.measure(&v, vs, None);
-        text.draw(dl, atlas, &v, stats_well.right() - 12.0 - vw, sy, None, vs);
+        let avail_v = (stats_well.w - 24.0 - kw - 8.0).max(54.0);
+        let disp_v = text.truncate_to_width(&v, vs, avail_v, "…");
+        let (vw, _) = text.measure(&disp_v, vs, None);
+        text.draw(dl, atlas, &disp_v, stats_well.right() - 12.0 - vw, sy, None, vs);
         sy += 22.0;
     }
     by += 162.0;

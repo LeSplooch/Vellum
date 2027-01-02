@@ -9,7 +9,7 @@ use vellum::prelude::*;
 use crate::layout::TOP_BAR_H;
 use crate::state::{
     ActiveRipple, HitId, HostCommand, MOTION_PRESETS, Room, ShaderMode, ShowcaseAppId,
-    ShowcaseWebApp, SliderDrag, hud_card_scroll_config, hud_scroll_config,
+    ShowcaseWebApp, SliderDrag, TouchScrollTarget, hud_card_scroll_config, hud_page_scroll_config,
 };
 
 fn decode_slider(id: &HitId) -> Option<SliderDrag> {
@@ -197,6 +197,8 @@ pub fn cancel_active_drags(app: &mut ShowcaseWebApp) {
     let reduced = app.reduced_motion || app.motion_intensity.is_reduced();
     app.pointer_down = false;
     app.hovered_hit = None;
+    app.direct_drag_touch_id = None;
+    app.touch_router.cancel();
     app.active_slider = None;
     app.dragging_daw_fader = None;
     app.dragging_cad_node = None;
@@ -216,7 +218,7 @@ pub fn cancel_active_drags(app: &mut ShowcaseWebApp) {
 }
 
 fn dispatch_scrollbar_pointer_move(app: &mut ShowcaseWebApp, event: &UiEvent) -> (bool, bool) {
-    let cfg = hud_scroll_config();
+    let cfg = hud_page_scroll_config(app.viewport.width);
     let card_cfg = hud_card_scroll_config();
     let mut consumed = false;
     let mut hover_changed = false;
@@ -276,7 +278,7 @@ fn dispatch_scrollbar_pointer_down(app: &mut ShowcaseWebApp, event: &UiEvent) ->
     if app.mobile_menu_open || app.telemetry_open || app.widget_dialog_open {
         return false;
     }
-    let cfg = hud_scroll_config();
+    let cfg = hud_page_scroll_config(app.viewport.width);
     let card_cfg = hud_card_scroll_config();
     if let Some(lay) = app.recovery_log_scroll_layout
         && ScrollArea::handle_event(event, &lay, &card_cfg, &mut app.recovery_log_scroll)
@@ -297,7 +299,7 @@ fn dispatch_scrollbar_pointer_down(app: &mut ShowcaseWebApp, event: &UiEvent) ->
 }
 
 fn dispatch_scrollbar_pointer_up(app: &mut ShowcaseWebApp, event: &UiEvent) -> bool {
-    let cfg = hud_scroll_config();
+    let cfg = hud_page_scroll_config(app.viewport.width);
     let card_cfg = hud_card_scroll_config();
     let mut released = false;
     macro_rules! rel {
@@ -337,6 +339,30 @@ fn try_nested_wheel(
     true
 }
 
+fn resolve_touch_target(app: &ShowcaseWebApp, pos: Point) -> TouchScrollTarget {
+    if !app.mobile_menu_open && !app.telemetry_open && !app.widget_dialog_open {
+        if let Some(lay) = app.recovery_log_scroll_layout
+            && lay.scrollable
+            && lay.viewport.contains(pos.x, pos.y)
+        {
+            return TouchScrollTarget::RecoveryLog;
+        }
+        if let Some(lay) = app.ide_notes_scroll_layout
+            && lay.scrollable
+            && lay.viewport.contains(pos.x, pos.y)
+        {
+            return TouchScrollTarget::IdeNotes;
+        }
+        if app.room == Room::Widgets
+            && app.widget_tab_state.active_index == 1
+            && app.vlist_viewport_rect.contains(pos.x, pos.y)
+        {
+            return TouchScrollTarget::VList;
+        }
+    }
+    TouchScrollTarget::Page
+}
+
 /// Processes a `UiEvent` and returns `(needs_redraw, cursor)`.
 pub fn handle_ui_event(
     app: &mut ShowcaseWebApp,
@@ -344,6 +370,143 @@ pub fn handle_ui_event(
     text: &mut TextEngine,
     theme: &Theme,
 ) -> (bool, CursorKind) {
+    // 0. Unified single-finger touch router (direct-drag widgets vs scroll/fling/tap)
+    match event {
+        UiEvent::TouchStart { id, x, y } => {
+            if app.direct_drag_touch_id.is_some() || app.touch_router.is_active() {
+                return (false, CursorKind::Default);
+            }
+            app.pointer = Point::new(x, y);
+            app.page_scroll.scroll.content_height = app.page_content_h;
+            app.page_scroll.scroll.viewport_height = app.page_viewport_rect.h;
+            if is_direct_drag_hit(app, x, y) {
+                app.direct_drag_touch_id = Some(id);
+                return handle_ui_event(
+                    app,
+                    UiEvent::PointerDown {
+                        x,
+                        y,
+                        button: MouseButton::Left,
+                    },
+                    text,
+                    theme,
+                );
+            }
+            let target = resolve_touch_target(app, Point::new(x, y));
+            let res = app.touch_router.route_event(
+                &event,
+                |_| target,
+                |t| match t {
+                    TouchScrollTarget::Page => Some(&mut app.page_scroll.scroll),
+                    TouchScrollTarget::VList => Some(&mut app.vlist_state.scroll),
+                    TouchScrollTarget::RecoveryLog => Some(&mut app.recovery_log_scroll.scroll),
+                    TouchScrollTarget::IdeNotes => Some(&mut app.ide_notes_scroll.scroll),
+                },
+            );
+            app.hovered_hit = hit_test(app, x, y).map(|(hit_id, _, _)| hit_id);
+            return (res.is_consumed(), CursorKind::Default);
+        }
+        UiEvent::TouchMove { id, x, y } => {
+            if app.direct_drag_touch_id == Some(id) {
+                return handle_ui_event(app, UiEvent::PointerMove { x, y }, text, theme);
+            }
+            app.pointer = Point::new(x, y);
+            app.page_scroll.scroll.content_height = app.page_content_h;
+            app.page_scroll.scroll.viewport_height = app.page_viewport_rect.h;
+            let res = app.touch_router.route_event(
+                &event,
+                |_| TouchScrollTarget::Page,
+                |t| match t {
+                    TouchScrollTarget::Page => Some(&mut app.page_scroll.scroll),
+                    TouchScrollTarget::VList => Some(&mut app.vlist_state.scroll),
+                    TouchScrollTarget::RecoveryLog => Some(&mut app.recovery_log_scroll.scroll),
+                    TouchScrollTarget::IdeNotes => Some(&mut app.ide_notes_scroll.scroll),
+                },
+            );
+            if matches!(res, TouchTapResult::Scrolled { .. }) {
+                app.hovered_hit = None;
+                return (true, CursorKind::Default);
+            }
+            return (false, CursorKind::Default);
+        }
+        UiEvent::TouchEnd { id, x, y } => {
+            if app.direct_drag_touch_id == Some(id) {
+                app.direct_drag_touch_id = None;
+                let (d, _) = handle_ui_event(
+                    app,
+                    UiEvent::PointerUp {
+                        x,
+                        y,
+                        button: MouseButton::Left,
+                    },
+                    text,
+                    theme,
+                );
+                app.hovered_hit = None;
+                return (d, CursorKind::Default);
+            }
+            app.pointer = Point::new(x, y);
+            let res = app.touch_router.route_event(
+                &event,
+                |_| TouchScrollTarget::Page,
+                |t| match t {
+                    TouchScrollTarget::Page => Some(&mut app.page_scroll.scroll),
+                    TouchScrollTarget::VList => Some(&mut app.vlist_state.scroll),
+                    TouchScrollTarget::RecoveryLog => Some(&mut app.recovery_log_scroll.scroll),
+                    TouchScrollTarget::IdeNotes => Some(&mut app.ide_notes_scroll.scroll),
+                },
+            );
+            match res {
+                TouchTapResult::Tap { pos, .. } => {
+                    let (d1, _) = handle_ui_event(
+                        app,
+                        UiEvent::PointerDown {
+                            x: pos.x,
+                            y: pos.y,
+                            button: MouseButton::Left,
+                        },
+                        text,
+                        theme,
+                    );
+                    let (d2, _) = handle_ui_event(
+                        app,
+                        UiEvent::PointerUp {
+                            x: pos.x,
+                            y: pos.y,
+                            button: MouseButton::Left,
+                        },
+                        text,
+                        theme,
+                    );
+                    app.hovered_hit = None;
+                    return (d1 || d2, CursorKind::Default);
+                }
+                TouchTapResult::EndedDrag { .. } => {
+                    app.hovered_hit = None;
+                    return (true, CursorKind::Default);
+                }
+                _ => return (false, CursorKind::Default),
+            }
+        }
+        UiEvent::TouchCancel { id } => {
+            if app.direct_drag_touch_id == Some(id) {
+                cancel_active_drags(app);
+                return (true, CursorKind::Default);
+            }
+            let res = app.touch_router.route_event(
+                &event,
+                |_| TouchScrollTarget::Page,
+                |_| None,
+            );
+            if matches!(res, TouchTapResult::Cancelled { .. }) {
+                app.hovered_hit = None;
+                return (true, CursorKind::Default);
+            }
+            return (false, CursorKind::Default);
+        }
+        _ => {}
+    }
+
     let mut cursor = CursorKind::Default;
 
     // 1. Handle SplitPane drag / hover in Widgets -> VirtualList tab
@@ -745,9 +908,12 @@ pub fn handle_ui_event(
             }
 
             if app.has_focused_input() {
-                if matches!(key, Key::Named(NamedKey::Enter)) && app.ide_comment.focused {
-                    submit_ide_comment(app);
-                    return (true, CursorKind::Text);
+                if matches!(key, Key::Named(NamedKey::Enter)) {
+                    if app.ide_comment.focused {
+                        submit_ide_comment(app);
+                    }
+                    app.unfocus_all_inputs();
+                    return (true, CursorKind::Default);
                 }
                 let changed = route_key_to_input(app, &key, mods);
                 return (changed, CursorKind::Text);

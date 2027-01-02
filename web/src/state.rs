@@ -7,6 +7,18 @@ use std::collections::VecDeque;
 use vellum::prelude::*;
 use vellum::text::TextCacheStats;
 
+/// Maximum character count accepted from a single mobile IME / paste sync.
+pub const MAX_IME_INPUT_CHARS: usize = 256;
+
+/// Scrollable region targeted by an active single-finger touch gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchScrollTarget {
+    Page,
+    VList,
+    RecoveryLog,
+    IdeNotes,
+}
+
 /// Standard Space-JARVIS page/table scrollbar geometry.
 pub fn hud_scroll_config() -> ScrollAreaConfig {
     ScrollAreaConfig::default()
@@ -14,6 +26,16 @@ pub fn hud_scroll_config() -> ScrollAreaConfig {
         .with_scrollbar_width(8.0)
         .with_scrollbar_margin(4.0)
         .with_scrollbar_min_thumb(30.0)
+}
+
+/// Responsive page scrollbar geometry: slim [`ScrollAreaConfig::mobile_overlay`] on narrow phones
+/// (`< 600dp`) so the scrollbar never overlaps card borders, and standard HUD geometry on wider screens.
+pub fn hud_page_scroll_config(viewport_w: f32) -> ScrollAreaConfig {
+    if viewport_w < 600.0 {
+        ScrollAreaConfig::mobile_overlay()
+    } else {
+        hud_scroll_config()
+    }
 }
 
 /// Compact Space-JARVIS nested panel/card scrollbar geometry.
@@ -998,10 +1020,12 @@ pub struct ShowcaseWebApp {
     pub ide_notes_scroll: ScrollAreaState,
     pub ide_notes_scroll_layout: Option<ScrollAreaLayout>,
 
-    // Pointer / Interaction
+    // Pointer / Touch / Interaction
     pub pointer: Point,
     pub pointer_down: bool,
     pub hovered_hit: Option<HitId>,
+    pub touch_router: TouchScrollRouter<TouchScrollTarget>,
+    pub direct_drag_touch_id: Option<u64>,
     pub active_slider: Option<(SliderDrag, Rect)>,
     pub dragging_shader_3d: bool,
     pub dragging_puck: bool,
@@ -1363,6 +1387,8 @@ impl ShowcaseWebApp {
             pointer: Point::new(-1000.0, -1000.0),
             pointer_down: false,
             hovered_hit: None,
+            touch_router: TouchScrollRouter::new(),
+            direct_drag_touch_id: None,
             active_slider: None,
             dragging_shader_3d: false,
             dragging_puck: false,
@@ -1852,6 +1878,61 @@ impl ShowcaseWebApp {
             || self.vlist_filter.focused
             || self.icon_filter.focused
             || self.ide_comment.focused
+    }
+
+    /// Returns the current text of whichever text input owns keyboard/IME focus, if any.
+    pub fn focused_input_value(&self) -> Option<&str> {
+        if self.widget_input.focused {
+            Some(self.widget_input.value.as_str())
+        } else if self.vlist_filter.focused {
+            Some(self.vlist_filter.value.as_str())
+        } else if self.icon_filter.focused {
+            Some(self.icon_filter.value.as_str())
+        } else if self.ide_comment.focused {
+            Some(self.ide_comment.value.as_str())
+        } else {
+            None
+        }
+    }
+
+    /// Replaces the focused input's value from the mobile soft-keyboard IME bridge, bounding
+    /// pasted text to [`MAX_IME_INPUT_CHARS`] characters so huge clipboard pastes stay responsive.
+    pub fn set_focused_input_text(&mut self, raw: &str) -> bool {
+        let bounded: String = raw
+            .chars()
+            .filter(|&c| c != '\r' && c != '\n')
+            .take(MAX_IME_INPUT_CHARS)
+            .collect();
+        if self.widget_input.focused {
+            if self.widget_input.value == bounded {
+                return false;
+            }
+            self.widget_input.set_value(bounded);
+            return true;
+        }
+        if self.vlist_filter.focused {
+            if self.vlist_filter.value == bounded {
+                return false;
+            }
+            self.vlist_filter.set_value(bounded);
+            self.rebuild_vlist_storage();
+            return true;
+        }
+        if self.icon_filter.focused {
+            if self.icon_filter.value == bounded {
+                return false;
+            }
+            self.icon_filter.set_value(bounded);
+            return true;
+        }
+        if self.ide_comment.focused {
+            if self.ide_comment.value == bounded {
+                return false;
+            }
+            self.ide_comment.set_value(bounded);
+            return true;
+        }
+        false
     }
 
     pub fn rebuild_vlist_storage(&mut self) {

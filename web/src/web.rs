@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 use crate::audio::DawAudioEngine;
 use crate::fluid_pass::FluidFieldPass;
 use crate::fonts::bundled_font_config;
-use crate::interaction::{cancel_active_drags, handle_ui_event, hit_test, is_direct_drag_hit};
+use crate::interaction::{cancel_active_drags, handle_ui_event};
 use crate::raymarch_pass::RaymarchViewportPass;
 use crate::render_showcase_frame;
 use crate::spectrum_pass::SpectrumAnalyzerPass;
@@ -648,38 +648,49 @@ pub fn start() {
     });
 }
 
-#[derive(Default)]
-struct TouchSession {
-    active_id: Option<i32>,
-    start_x: f32,
-    start_y: f32,
-    last_y: f32,
-    last_ts_ms: f64,
-    velocity_y: f32,
-    dragging_control: bool,
-    is_scrolling: bool,
-    scroll_vlist: bool,
-}
-
-fn find_touch(list: &web_sys::TouchList, id: i32) -> Option<web_sys::Touch> {
-    for i in 0..list.length() {
-        if let Some(t) = list.item(i)
-            && t.identifier() == id
-        {
-            return Some(t);
-        }
-    }
-    None
-}
-
-fn sync_mobile_ime(ime: &Option<web_sys::HtmlInputElement>, wants_focus: bool) {
-    if let Some(el) = ime {
-        if wants_focus {
+fn sync_ime_focus(
+    ime: &Option<web_sys::HtmlInputElement>,
+    canvas: &web_sys::HtmlCanvasElement,
+    wants_ime: bool,
+    focused_val: Option<&str>,
+    is_touch: bool,
+) {
+    if wants_ime {
+        if let Some(el) = ime {
+            if let Some(val) = focused_val
+                && el.value() != val
+            {
+                el.set_value(val);
+            }
             let _ = el.focus();
-        } else {
+        }
+    } else {
+        if let Some(el) = ime {
+            if let Some(val) = focused_val
+                && el.value() != val
+            {
+                el.set_value(val);
+            }
             let _ = el.blur();
         }
+        if !is_touch {
+            let _ = canvas.focus();
+        }
     }
+}
+
+fn event_target_is_ime(
+    e: &web_sys::Event,
+    ime: &Option<web_sys::HtmlInputElement>,
+) -> bool {
+    let Some(el) = ime else {
+        return false;
+    };
+    let Some(target) = e.target() else {
+        return false;
+    };
+    let ime_target: &web_sys::EventTarget = el.as_ref();
+    &target == ime_target
 }
 
 fn bind_dom_events(
@@ -689,356 +700,13 @@ fn bind_dom_events(
     canvas: &web_sys::HtmlCanvasElement,
     ime_input: Option<web_sys::HtmlInputElement>,
 ) {
-    let touch_session = Rc::new(RefCell::new(TouchSession::default()));
-
-    // 1. Non-passive Touch Engine (disambiguates direct-drag widgets vs smooth touch scroll)
-    {
-        let rt_c = Rc::clone(rt);
-        let audio_c = Rc::clone(audio);
-        let win_c = window.clone();
-        let canvas_c = canvas.clone();
-        let sess_c = Rc::clone(&touch_session);
-        let cb = Closure::wrap(Box::new(move |e: web_sys::TouchEvent| {
-            e.prevent_default();
-            let changed = e.changed_touches();
-            let Some(touch) = changed.item(0) else {
-                return;
-            };
-            let now_ms = js_sys::Date::now();
-            let Ok(mut sess) = sess_c.try_borrow_mut() else {
-                return;
-            };
-            if e.touches().length() <= 1 {
-                *sess = TouchSession::default();
-            } else if sess.active_id.is_some() {
-                return;
-            }
-
-            let (x, y, direct_drag, scroll_vlist) = {
-                let Ok(st) = rt_c.try_borrow() else {
-                    return;
-                };
-                let (x, y) = canvas_logical_pos(
-                    &canvas_c,
-                    st.app.viewport,
-                    touch.client_x() as f64,
-                    touch.client_y() as f64,
-                );
-                let direct = is_direct_drag_hit(&st.app, x, y);
-                let in_vlist = st.app.room == Room::Widgets
-                    && st.app.widget_tab_state.active_index == 1
-                    && !st.app.mobile_menu_open
-                    && !st.app.telemetry_open
-                    && !st.app.widget_dialog_open
-                    && st.app.vlist_viewport_rect.contains(x, y);
-                (x, y, direct, in_vlist)
-            };
-
-            sess.active_id = Some(touch.identifier());
-            sess.start_x = x;
-            sess.start_y = y;
-            sess.last_y = y;
-            sess.last_ts_ms = now_ms;
-            sess.velocity_y = 0.0;
-            sess.dragging_control = direct_drag;
-            sess.is_scrolling = false;
-            sess.scroll_vlist = scroll_vlist;
-            drop(sess);
-
-            let (dirty, cmds) = {
-                let Ok(mut st) = rt_c.try_borrow_mut() else {
-                    return;
-                };
-                st.app.pointer = Point::new(x, y);
-                st.app.page_scroll.scroll.velocity = 0.0;
-                st.app.vlist_state.scroll.velocity = 0.0;
-
-                if direct_drag {
-                    let theme = st.app.current_theme();
-                    let WebRuntime {
-                        ref mut app,
-                        ref mut text,
-                        ..
-                    } = *st;
-                    let (d, _) = handle_ui_event(
-                        app,
-                        UiEvent::PointerDown {
-                            x,
-                            y,
-                            button: MouseButton::Left,
-                        },
-                        text,
-                        &theme,
-                    );
-                    let cmds = std::mem::take(&mut st.app.pending_commands);
-                    (d, cmds)
-                } else {
-                    st.app.hovered_hit = hit_test(&st.app, x, y).map(|(id, _, _)| id);
-                    (true, Vec::new())
-                }
-            };
-            if !cmds.is_empty() {
-                execute_host_commands(&win_c, &audio_c, cmds);
-            }
-            if dirty {
-                schedule_frame(&rt_c);
-            }
-        }) as Box<dyn FnMut(_)>);
-        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
-            "touchstart",
-            cb.as_ref().unchecked_ref(),
-            &non_passive_opts(),
-        );
-        cb.forget();
-    }
-
-    {
-        let rt_c = Rc::clone(rt);
-        let canvas_c = canvas.clone();
-        let sess_c = Rc::clone(&touch_session);
-        let cb = Closure::wrap(Box::new(move |e: web_sys::TouchEvent| {
-            e.prevent_default();
-            let active_id = match sess_c.try_borrow().ok().and_then(|s| s.active_id) {
-                Some(id) => id,
-                None => return,
-            };
-            let Some(touch) = find_touch(&e.touches(), active_id)
-                .or_else(|| find_touch(&e.changed_touches(), active_id))
-            else {
-                return;
-            };
-            let now_ms = js_sys::Date::now();
-            let (x, y) = {
-                let Ok(st) = rt_c.try_borrow() else {
-                    return;
-                };
-                canvas_logical_pos(
-                    &canvas_c,
-                    st.app.viewport,
-                    touch.client_x() as f64,
-                    touch.client_y() as f64,
-                )
-            };
-
-            let (dragging_control, scroll_delta, scroll_vlist) = {
-                let Ok(mut sess) = sess_c.try_borrow_mut() else {
-                    return;
-                };
-                if sess.dragging_control {
-                    (true, 0.0, false)
-                } else {
-                    let dist = (x - sess.start_x).hypot(y - sess.start_y);
-                    if !sess.is_scrolling && dist > 10.0 {
-                        sess.is_scrolling = true;
-                    }
-                    if sess.is_scrolling {
-                        let dy = sess.last_y - y;
-                        let dt_s = ((now_ms - sess.last_ts_ms) / 1000.0).clamp(0.004, 0.1) as f32;
-                        let inst_v = (dy / dt_s).clamp(-3200.0, 3200.0);
-                        sess.velocity_y = sess.velocity_y * 0.5 + inst_v * 0.5;
-                        sess.last_y = y;
-                        sess.last_ts_ms = now_ms;
-                        (false, dy, sess.scroll_vlist)
-                    } else {
-                        (false, 0.0, false)
-                    }
-                }
-            };
-
-            let dirty = if dragging_control {
-                let Ok(mut st) = rt_c.try_borrow_mut() else {
-                    return;
-                };
-                let theme = st.app.current_theme();
-                let WebRuntime {
-                    ref mut app,
-                    ref mut text,
-                    ..
-                } = *st;
-                handle_ui_event(app, UiEvent::PointerMove { x, y }, text, &theme).0
-            } else if scroll_delta.abs() > 0.25 {
-                let Ok(mut st) = rt_c.try_borrow_mut() else {
-                    return;
-                };
-                st.app.hovered_hit = None;
-                if scroll_vlist {
-                    st.app.vlist_state.scroll.scroll_by_touch(scroll_delta);
-                } else {
-                    st.app.page_scroll.scroll.content_height = st.app.page_content_h;
-                    st.app.page_scroll.scroll.viewport_height = st.app.page_viewport_rect.h;
-                    st.app.page_scroll.scroll.scroll_by_touch(scroll_delta);
-                }
-                true
-            } else {
-                false
-            };
-            if dirty {
-                schedule_frame(&rt_c);
-            }
-        }) as Box<dyn FnMut(_)>);
-        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
-            "touchmove",
-            cb.as_ref().unchecked_ref(),
-            &non_passive_opts(),
-        );
-        cb.forget();
-    }
-
-    {
-        let rt_c = Rc::clone(rt);
-        let audio_c = Rc::clone(audio);
-        let win_c = window.clone();
-        let canvas_c = canvas.clone();
-        let sess_c = Rc::clone(&touch_session);
-        let ime_c = ime_input.clone();
-        let cb = Closure::wrap(Box::new(move |e: web_sys::TouchEvent| {
-            let active_id = match sess_c.try_borrow().ok().and_then(|s| s.active_id) {
-                Some(id) => id,
-                None => return,
-            };
-            let Some(touch) = find_touch(&e.changed_touches(), active_id) else {
-                return;
-            };
-            let (x, y) = {
-                let Ok(st) = rt_c.try_borrow() else {
-                    return;
-                };
-                canvas_logical_pos(
-                    &canvas_c,
-                    st.app.viewport,
-                    touch.client_x() as f64,
-                    touch.client_y() as f64,
-                )
-            };
-
-            let (dragging_control, is_scrolling, scroll_vlist, fling_v) = {
-                let Ok(mut sess) = sess_c.try_borrow_mut() else {
-                    return;
-                };
-                let res = (
-                    sess.dragging_control,
-                    sess.is_scrolling,
-                    sess.scroll_vlist,
-                    sess.velocity_y,
-                );
-                *sess = TouchSession::default();
-                res
-            };
-
-            let (dirty, cmds, wants_ime) = {
-                let Ok(mut st) = rt_c.try_borrow_mut() else {
-                    return;
-                };
-                if dragging_control {
-                    let theme = st.app.current_theme();
-                    let WebRuntime {
-                        ref mut app,
-                        ref mut text,
-                        ..
-                    } = *st;
-                    let (d, _) = handle_ui_event(
-                        app,
-                        UiEvent::PointerUp {
-                            x,
-                            y,
-                            button: MouseButton::Left,
-                        },
-                        text,
-                        &theme,
-                    );
-                    st.app.hovered_hit = None;
-                    let cmds = std::mem::take(&mut st.app.pending_commands);
-                    (d, cmds, st.app.has_focused_input())
-                } else if is_scrolling {
-                    if fling_v.abs() > 80.0 {
-                        if scroll_vlist {
-                            st.app.vlist_state.scroll.fling(fling_v);
-                        } else {
-                            st.app.page_scroll.scroll.fling(fling_v);
-                        }
-                    }
-                    st.app.hovered_hit = None;
-                    (true, Vec::new(), false)
-                } else {
-                    let theme = st.app.current_theme();
-                    let WebRuntime {
-                        ref mut app,
-                        ref mut text,
-                        ..
-                    } = *st;
-                    let (d1, _) = handle_ui_event(
-                        app,
-                        UiEvent::PointerDown {
-                            x,
-                            y,
-                            button: MouseButton::Left,
-                        },
-                        text,
-                        &theme,
-                    );
-                    let (d2, _) = handle_ui_event(
-                        app,
-                        UiEvent::PointerUp {
-                            x,
-                            y,
-                            button: MouseButton::Left,
-                        },
-                        text,
-                        &theme,
-                    );
-                    st.app.hovered_hit = None;
-                    let cmds = std::mem::take(&mut st.app.pending_commands);
-                    (d1 || d2, cmds, st.app.has_focused_input())
-                }
-            };
-
-            if !cmds.is_empty() {
-                execute_host_commands(&win_c, &audio_c, cmds);
-            }
-            sync_mobile_ime(&ime_c, wants_ime);
-            if !wants_ime {
-                e.prevent_default();
-            }
-            if dirty {
-                schedule_frame(&rt_c);
-            }
-        }) as Box<dyn FnMut(_)>);
-        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
-            "touchend",
-            cb.as_ref().unchecked_ref(),
-            &non_passive_opts(),
-        );
-        cb.forget();
-    }
-
-    {
-        let rt_c = Rc::clone(rt);
-        let sess_c = Rc::clone(&touch_session);
-        let cb = Closure::wrap(Box::new(move |_e: web_sys::TouchEvent| {
-            if let Ok(mut sess) = sess_c.try_borrow_mut() {
-                *sess = TouchSession::default();
-            }
-            if let Ok(mut st) = rt_c.try_borrow_mut() {
-                cancel_active_drags(&mut st.app);
-            }
-            schedule_frame(&rt_c);
-        }) as Box<dyn FnMut(_)>);
-        let _ = canvas.add_event_listener_with_callback_and_add_event_listener_options(
-            "touchcancel",
-            cb.as_ref().unchecked_ref(),
-            &non_passive_opts(),
-        );
-        cb.forget();
-    }
-
-    // 2. Desktop Mouse & Stylus Pointer Events (window-bound move/up/cancel for smooth scrollbar drags)
+    // 1. Unified Pointer Events (mouse/stylus direct + touch routed to UiEvent::Touch*)
+    // Window-bound move/up/cancel so scrollbar, slider, fader, 3D, CAD, and touch swipes track past edges.
     {
         let rt_c = Rc::clone(rt);
         let canvas_c = canvas.clone();
         let cb = Closure::wrap(Box::new(move |e: web_sys::PointerEvent| {
-            if e.pointer_type() == "touch" {
-                return;
-            }
+            let is_touch = e.pointer_type() == "touch";
             let dirty = {
                 let Ok(mut st) = rt_c.try_borrow_mut() else {
                     return;
@@ -1055,9 +723,15 @@ fn bind_dom_events(
                     ref mut text,
                     ..
                 } = *st;
-                let (d, cur) = handle_ui_event(app, UiEvent::PointerMove { x, y }, text, &theme);
-                st.apply_cursor(cur);
-                d
+                if is_touch {
+                    let id = e.pointer_id().max(0) as u64;
+                    handle_ui_event(app, UiEvent::TouchMove { id, x, y }, text, &theme).0
+                } else {
+                    let (d, cur) =
+                        handle_ui_event(app, UiEvent::PointerMove { x, y }, text, &theme);
+                    st.apply_cursor(cur);
+                    d
+                }
             };
             if dirty {
                 schedule_frame(&rt_c);
@@ -1072,18 +746,19 @@ fn bind_dom_events(
         let audio_c = Rc::clone(audio);
         let win_c = window.clone();
         let canvas_c = canvas.clone();
+        let ime_c = ime_input.clone();
         let cb = Closure::wrap(Box::new(move |e: web_sys::PointerEvent| {
-            if e.pointer_type() == "touch" {
+            let is_touch = e.pointer_type() == "touch";
+            if is_touch && !e.is_primary() {
                 return;
             }
-            let _ = canvas_c.focus();
             let button = match e.button() {
                 0 => MouseButton::Left,
                 1 => MouseButton::Middle,
                 2 => MouseButton::Right,
                 _ => MouseButton::Left,
             };
-            let (dirty, cmds) = {
+            let (dirty, cmds, wants_ime, focused_val) = {
                 let Ok(mut st) = rt_c.try_borrow_mut() else {
                     return;
                 };
@@ -1099,12 +774,23 @@ fn bind_dom_events(
                     ref mut text,
                     ..
                 } = *st;
-                let (d, cur) =
-                    handle_ui_event(app, UiEvent::PointerDown { x, y, button }, text, &theme);
-                st.apply_cursor(cur);
+                let d = if is_touch {
+                    let id = e.pointer_id().max(0) as u64;
+                    handle_ui_event(app, UiEvent::TouchStart { id, x, y }, text, &theme).0
+                } else {
+                    let (d, cur) =
+                        handle_ui_event(app, UiEvent::PointerDown { x, y, button }, text, &theme);
+                    st.apply_cursor(cur);
+                    d
+                };
                 let cmds = std::mem::take(&mut st.app.pending_commands);
-                (d, cmds)
+                let wants_ime = st.app.has_focused_input();
+                let focused_val = st.app.focused_input_value().map(str::to_owned);
+                (d, cmds, wants_ime, focused_val)
             };
+            if !is_touch {
+                sync_ime_focus(&ime_c, &canvas_c, wants_ime, focused_val.as_deref(), false);
+            }
             if !cmds.is_empty() {
                 execute_host_commands(&win_c, &audio_c, cmds);
             }
@@ -1121,11 +807,10 @@ fn bind_dom_events(
         let audio_c = Rc::clone(audio);
         let win_c = window.clone();
         let canvas_c = canvas.clone();
+        let ime_c = ime_input.clone();
         let cb = Closure::wrap(Box::new(move |e: web_sys::PointerEvent| {
-            if e.pointer_type() == "touch" {
-                return;
-            }
-            let (dirty, cmds) = {
+            let is_touch = e.pointer_type() == "touch";
+            let (dirty, cmds, wants_ime, focused_val) = {
                 let Ok(mut st) = rt_c.try_borrow_mut() else {
                     return;
                 };
@@ -1141,20 +826,31 @@ fn bind_dom_events(
                     ref mut text,
                     ..
                 } = *st;
-                let (d, cur) = handle_ui_event(
-                    app,
-                    UiEvent::PointerUp {
-                        x,
-                        y,
-                        button: MouseButton::Left,
-                    },
-                    text,
-                    &theme,
-                );
-                st.apply_cursor(cur);
+                let d = if is_touch {
+                    let id = e.pointer_id().max(0) as u64;
+                    handle_ui_event(app, UiEvent::TouchEnd { id, x, y }, text, &theme).0
+                } else {
+                    let (d, cur) = handle_ui_event(
+                        app,
+                        UiEvent::PointerUp {
+                            x,
+                            y,
+                            button: MouseButton::Left,
+                        },
+                        text,
+                        &theme,
+                    );
+                    st.apply_cursor(cur);
+                    d
+                };
                 let cmds = std::mem::take(&mut st.app.pending_commands);
-                (d, cmds)
+                let wants_ime = st.app.has_focused_input();
+                let focused_val = st.app.focused_input_value().map(str::to_owned);
+                (d, cmds, wants_ime, focused_val)
             };
+            if is_touch {
+                sync_ime_focus(&ime_c, &canvas_c, wants_ime, focused_val.as_deref(), true);
+            }
             if !cmds.is_empty() {
                 execute_host_commands(&win_c, &audio_c, cmds);
             }
@@ -1169,20 +865,35 @@ fn bind_dom_events(
     {
         let rt_c = Rc::clone(rt);
         let cb = Closure::wrap(Box::new(move |e: web_sys::PointerEvent| {
-            if e.pointer_type() == "touch" {
-                return;
+            let is_touch = e.pointer_type() == "touch";
+            let dirty = {
+                let Ok(mut st) = rt_c.try_borrow_mut() else {
+                    return;
+                };
+                if is_touch {
+                    let id = e.pointer_id().max(0) as u64;
+                    let theme = st.app.current_theme();
+                    let WebRuntime {
+                        ref mut app,
+                        ref mut text,
+                        ..
+                    } = *st;
+                    handle_ui_event(app, UiEvent::TouchCancel { id }, text, &theme).0
+                } else {
+                    cancel_active_drags(&mut st.app);
+                    true
+                }
+            };
+            if dirty {
+                schedule_frame(&rt_c);
             }
-            if let Ok(mut st) = rt_c.try_borrow_mut() {
-                cancel_active_drags(&mut st.app);
-            }
-            schedule_frame(&rt_c);
         }) as Box<dyn FnMut(_)>);
         let _ =
             window.add_event_listener_with_callback("pointercancel", cb.as_ref().unchecked_ref());
         cb.forget();
     }
 
-    // 3. Wheel scrolling (non-passive so browser never hijacks overscroll)
+    // 2. Wheel scrolling (non-passive so browser never hijacks overscroll)
     {
         let rt_c = Rc::clone(rt);
         let canvas_c = canvas.clone();
@@ -1226,28 +937,25 @@ fn bind_dom_events(
         cb.forget();
     }
 
-    // 4. Mobile soft keyboard IME bridge
-    if let Some(ime) = ime_input {
+    // 3. Mobile soft keyboard IME bridge (supports Gboard/iOS swipe-typing, backspace, bounded paste)
+    if let Some(ref ime) = ime_input {
         let rt_c = Rc::clone(rt);
         let ime_c = ime.clone();
         let cb = Closure::wrap(Box::new(move |_e: web_sys::InputEvent| {
             let val = ime_c.value();
-            if val.is_empty() {
-                return;
-            }
-            ime_c.set_value("");
-            let dirty = {
+            let (dirty, clamped_val) = {
                 let Ok(mut st) = rt_c.try_borrow_mut() else {
                     return;
                 };
-                let theme = st.app.current_theme();
-                let WebRuntime {
-                    ref mut app,
-                    ref mut text,
-                    ..
-                } = *st;
-                handle_ui_event(app, UiEvent::TextInput { text: val }, text, &theme).0
+                let d = st.app.set_focused_input_text(&val);
+                let cur = st.app.focused_input_value().map(str::to_owned);
+                (d, cur)
             };
+            if let Some(cur) = clamped_val
+                && cur != val
+            {
+                ime_c.set_value(&cur);
+            }
             if dirty {
                 schedule_frame(&rt_c);
             }
@@ -1256,22 +964,30 @@ fn bind_dom_events(
         cb.forget();
     }
 
-    // 5. Hardware keyboard (respects IME compose & AltGr dead keys)
+    // 4. Hardware keyboard (respects IME compose, AltGr dead keys, and #vellum-ime dedupe)
     {
         let rt_c = Rc::clone(rt);
         let audio_c = Rc::clone(audio);
         let win_c = window.clone();
+        let canvas_c = canvas.clone();
+        let ime_c = ime_input.clone();
         let cb = Closure::wrap(Box::new(move |e: web_sys::KeyboardEvent| {
             if e.is_composing() {
                 return;
             }
             let (key, mods) = translate_keyboard_event(&e);
-            let from_ime = e
-                .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|el| el.id() == "vellum-ime");
-            if from_ime && matches!(key, Key::Character(_)) {
-                return;
+            let from_ime = event_target_is_ime(e.as_ref(), &ime_c);
+            // When `#vellum-ime` owns focus, let native input/paste/backspace/delete fire its
+            // `input` event cleanly so desktop & Android/iOS soft keyboards never double-type.
+            if from_ime {
+                let is_native_edit = match &key {
+                    Key::Character(_) => !mods.ctrl && !mods.logo,
+                    Key::Named(NamedKey::Backspace | NamedKey::Delete) => true,
+                    _ => false,
+                };
+                if is_native_edit || mods.ctrl || mods.logo {
+                    return;
+                }
             }
             let focused_input = rt_c
                 .try_borrow()
@@ -1284,12 +1000,13 @@ fn bind_dom_events(
                         | NamedKey::ArrowLeft
                         | NamedKey::ArrowRight
                         | NamedKey::Escape
+                        | NamedKey::Enter
                 )
             ) && focused_input
             {
                 e.prevent_default();
             }
-            let (dirty, cmds) = {
+            let (dirty, cmds, wants_ime, focused_val) = {
                 let Ok(mut st) = rt_c.try_borrow_mut() else {
                     return;
                 };
@@ -1301,8 +1018,13 @@ fn bind_dom_events(
                 } = *st;
                 let d = handle_ui_event(app, UiEvent::KeyDown { key, mods }, text, &theme).0;
                 let cmds = std::mem::take(&mut st.app.pending_commands);
-                (d, cmds)
+                let wants_ime = st.app.has_focused_input();
+                let focused_val = st.app.focused_input_value().map(str::to_owned);
+                (d, cmds, wants_ime, focused_val)
             };
+            if from_ime || wants_ime {
+                sync_ime_focus(&ime_c, &canvas_c, wants_ime, focused_val.as_deref(), false);
+            }
             if !cmds.is_empty() {
                 execute_host_commands(&win_c, &audio_c, cmds);
             }
@@ -1314,7 +1036,7 @@ fn bind_dom_events(
         cb.forget();
     }
 
-    // 6. Resize & orientation
+    // 5. Window resize, orientation change, and mobile visualViewport resize (soft keyboard / URL bar)
     {
         let rt_c = Rc::clone(rt);
         let cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
@@ -1323,6 +1045,16 @@ fn bind_dom_events(
         let _ = window.add_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
         let _ = window
             .add_event_listener_with_callback("orientationchange", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    if let Ok(vv) = js_sys::Reflect::get(window.as_ref(), &JsValue::from_str("visualViewport"))
+        && let Ok(vv_target) = vv.dyn_into::<web_sys::EventTarget>()
+    {
+        let rt_c = Rc::clone(rt);
+        let cb = Closure::wrap(Box::new(move |_e: web_sys::Event| {
+            schedule_frame(&rt_c);
+        }) as Box<dyn FnMut(_)>);
+        let _ = vv_target.add_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
         cb.forget();
     }
 

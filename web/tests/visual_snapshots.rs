@@ -10,14 +10,19 @@
 use std::path::PathBuf;
 
 use vellum::prelude::*;
-use vellum_test::HeadlessHarness;
+use vellum_test::{
+    DEFAULT_LAYOUT_TOLERANCE, HeadlessHarness, assert_no_rect_overlaps, assert_rects_in_bounds,
+};
 use vellum_web::fluid_pass::FluidFieldPass;
 use vellum_web::fonts::bundled_font_config;
 use vellum_web::interaction::handle_ui_event;
+use vellum_web::layout::TOP_BAR_H;
 use vellum_web::raymarch_pass::RaymarchViewportPass;
 use vellum_web::render_showcase_frame;
 use vellum_web::spectrum_pass::SpectrumAnalyzerPass;
-use vellum_web::state::{Room, ShaderMode, ShowcaseAppId, ShowcaseWebApp, ThemePreset};
+use vellum_web::state::{
+    MAX_IME_INPUT_CHARS, Room, ShaderMode, ShowcaseAppId, ShowcaseWebApp, ThemePreset,
+};
 
 fn snapshot_dir() -> Option<PathBuf> {
     std::env::var_os("VELLUM_DUMP_SNAPSHOTS").map(PathBuf::from)
@@ -296,4 +301,276 @@ fn showcase_all_rooms_moods_and_viewports_render_cleanly() {
         !app.step(0.016),
         "Overview with FX off and settled springs/toasts must report 0 FPS idle"
     );
+}
+
+#[test]
+fn mobile_phone_viewports_layout_touch_fling_and_ime_work_cleanly() {
+    let out = snapshot_dir();
+    let (mut harness, mut app) = init_harness(360, 800);
+
+    // 1. Verify top bar controls never overlap or overflow across 360x800, 390x844, 412x915
+    //    even with BOTH audio chip visible AND 0FPS label widest.
+    for (w, h) in [(360u32, 800u32), (390, 844), (412, 915)] {
+        app.viewport = Size::new(w as f32, h as f32);
+        app.audio_enabled = true;
+        app.continuous_fx = false;
+        app.mobile_menu_open = false;
+        app.telemetry_open = false;
+        app.set_room(Room::Overview, false);
+        render_and_optionally_save(
+            &mut harness,
+            &mut app,
+            &format!("mobile_overview_{w}x{h}"),
+            out.as_ref(),
+        );
+
+        let top_bounds = Rect::new(0.0, 0.0, w as f32, TOP_BAR_H);
+        let hdr_hits: Vec<(String, Rect)> = app
+            .hits
+            .iter()
+            .filter(|t| t.rect.y < TOP_BAR_H)
+            .map(|t| (format!("{:?}", t.id), t.rect))
+            .collect();
+        assert!(
+            hdr_hits.len() >= 4,
+            "mobile header at {w}x{h} missing controls: got {}",
+            hdr_hits.len()
+        );
+        assert_rects_in_bounds(
+            &format!("mobile_header_{w}x{h}"),
+            &hdr_hits,
+            top_bounds,
+            DEFAULT_LAYOUT_TOLERANCE,
+        );
+        assert_no_rect_overlaps(
+            &format!("mobile_header_{w}x{h}"),
+            &hdr_hits,
+            DEFAULT_LAYOUT_TOLERANCE,
+        );
+
+        // Mobile slim overlay scrollbar (5dp width, 2dp margin)
+        let page_lay = app
+            .page_scroll_layout
+            .expect("mobile Overview must be scrollable");
+        assert_eq!(page_lay.track_rect.w, 5.0);
+
+        // Check ALL 7 rooms fit horizontally within [0, w] on phone viewports
+        for room in Room::ALL {
+            app.set_room(room, false);
+            app.page_scroll.scroll_to_top();
+            render_and_optionally_save(
+                &mut harness,
+                &mut app,
+                &format!("mobile_{w}x{h}_{}", room.hash_slug()),
+                out.as_ref(),
+            );
+            let x_bounds = Rect::new(0.0, -50_000.0, w as f32, 100_000.0);
+            let room_hits: Vec<(String, Rect)> = app
+                .hits
+                .iter()
+                .map(|t| (format!("{:?}", t.id), t.rect))
+                .collect();
+            assert_rects_in_bounds(
+                &format!("mobile_{w}x{h}_{:?}_horizontal", room),
+                &room_hits,
+                x_bounds,
+                1.5,
+            );
+            if room == Room::Apps {
+                let toolbar_hits: Vec<(String, Rect)> = app
+                    .hits
+                    .iter()
+                    .filter(|t| {
+                        matches!(
+                            t.id,
+                            vellum_web::state::HitId::RaymarchScene(_)
+                                | vellum_web::state::HitId::RaymarchSpinToggle
+                                | vellum_web::state::HitId::RaymarchReset
+                        )
+                    })
+                    .map(|t| (format!("{:?}", t.id), t.rect))
+                    .collect();
+                assert_no_rect_overlaps(
+                    &format!("mobile_{w}x{h}_raymarch_toolbar"),
+                    &toolbar_hits,
+                    DEFAULT_LAYOUT_TOLERANCE,
+                );
+            }
+        }
+    }
+
+    // 2. Opaque mobile menu drawer + telemetry drawer stay strictly within 360x800 viewport
+    app.viewport = Size::new(360.0, 800.0);
+    app.set_room(Room::Overview, false);
+    app.audio_enabled = false;
+    app.mobile_menu_open = true;
+    render_and_optionally_save(&mut harness, &mut app, "mobile_drawer_360x800", out.as_ref());
+    let vp360 = Rect::new(0.0, 0.0, 360.0, 800.0);
+    let overlay_rects: Vec<(String, Rect)> = app
+        .overlay_hits
+        .iter()
+        .map(|t| (format!("{:?}", t.id), t.rect))
+        .collect();
+    assert_rects_in_bounds("mobile_drawer_360", &overlay_rects, vp360, DEFAULT_LAYOUT_TOLERANCE);
+    app.mobile_menu_open = false;
+
+    app.telemetry_open = true;
+    render_and_optionally_save(
+        &mut harness,
+        &mut app,
+        "mobile_telemetry_360x800",
+        out.as_ref(),
+    );
+    let tel_rects: Vec<(String, Rect)> = app
+        .overlay_hits
+        .iter()
+        .map(|t| (format!("{:?}", t.id), t.rect))
+        .collect();
+    assert_rects_in_bounds("mobile_telemetry_360", &tel_rects, vp360, DEFAULT_LAYOUT_TOLERANCE);
+    app.telemetry_open = false;
+
+    // 3. Pure-Rust TouchScrollRouter tap-vs-drag, inertial fling, multi-touch guard & TouchCancel
+    app.viewport = Size::new(390.0, 844.0);
+    app.set_room(Room::Overview, false);
+    app.page_scroll.scroll_to_top();
+    render_and_optionally_save(&mut harness, &mut app, "mobile_touch_start_390", None);
+    let theme = app.current_theme();
+
+    // Swipe UP scrolls page down without triggering room switches
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchStart {
+            id: 1,
+            x: 195.0,
+            y: 620.0,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    // Secondary finger ignored cleanly
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchStart {
+            id: 2,
+            x: 100.0,
+            y: 400.0,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchMove {
+            id: 2,
+            x: 100.0,
+            y: 200.0,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert_eq!(app.page_scroll.offset(), 0.0);
+
+    for step in 1..=6 {
+        let _ = handle_ui_event(
+            &mut app,
+            UiEvent::TouchMove {
+                id: 1,
+                x: 195.0,
+                y: 620.0 - step as f32 * 24.0,
+            },
+            harness.text_mut(),
+            &theme,
+        );
+    }
+    let after_drag = app.page_scroll.offset();
+    assert!(
+        after_drag > 110.0,
+        "touch swipe must scroll mobile page, got {after_drag}"
+    );
+    assert_eq!(app.room, Room::Overview, "touch drag must not trigger tap navigation");
+
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchEnd {
+            id: 1,
+            x: 195.0,
+            y: 476.0,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    for _ in 0..8 {
+        app.step(1.0 / 60.0);
+    }
+    assert!(
+        app.page_scroll.offset() > after_drag + 20.0,
+        "inertial touch fling must carry page scroll past drag release"
+    );
+
+    // TouchCancel never triggers a tap on the mobile menu button
+    let menu_r = app
+        .hits
+        .iter()
+        .find(|t| t.id == vellum_web::state::HitId::MobileMenuToggle)
+        .expect("mobile menu button")
+        .rect;
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchStart {
+            id: 3,
+            x: menu_r.center().x,
+            y: menu_r.center().y,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchCancel { id: 3 },
+        harness.text_mut(),
+        &theme,
+    );
+    assert!(!app.mobile_menu_open, "TouchCancel must never fire a tap");
+
+    // Clean tap within slop on mobile menu button opens drawer!
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchStart {
+            id: 4,
+            x: menu_r.center().x,
+            y: menu_r.center().y,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::TouchEnd {
+            id: 4,
+            x: menu_r.center().x + 2.0,
+            y: menu_r.center().y - 2.0,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert!(app.mobile_menu_open, "clean touch tap on menu toggle must open drawer");
+
+    // 4. Mobile IME sync bounds giant pastes cleanly and Enter dismisses keyboard focus
+    app.mobile_menu_open = false;
+    app.set_room(Room::Widgets, false);
+    app.vlist_filter.focused = true;
+    assert!(app.set_focused_input_text(&"a".repeat(600)));
+    assert_eq!(app.vlist_filter.value.chars().count(), MAX_IME_INPUT_CHARS);
+    assert!(app.set_focused_input_text("sdf"));
+    assert_eq!(app.focused_input_value(), Some("sdf"));
+    let _ = handle_ui_event(
+        &mut app,
+        UiEvent::KeyDown {
+            key: Key::Named(NamedKey::Enter),
+            mods: Modifiers::NONE,
+        },
+        harness.text_mut(),
+        &theme,
+    );
+    assert!(!app.has_focused_input(), "Enter must dismiss mobile IME focus");
 }

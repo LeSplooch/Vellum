@@ -163,11 +163,23 @@ pub fn draw_room_header(
     subtitle: &str,
     mobile: bool,
 ) -> f32 {
-    let h_size = if mobile { 21.0 } else { 27.0 };
+    let h_size = if max_w < 380.0 {
+        17.5
+    } else if mobile {
+        20.0
+    } else {
+        27.0
+    };
     let full_title = format!("{sector_code} // {title}");
-    let h_style = display_hud(h_size, 700, theme.palette.ink_strong);
-    let (_, hh) = text.measure_wrapped(&full_title, h_style, max_w);
-    text.draw_wrapped(dl, atlas, &full_title, x, y, max_w, h_style);
+    let mut h_style = display_hud(h_size, 700, theme.palette.ink_strong);
+    let title_wrap_w = if mobile {
+        h_style.letter_spacing = 0.35;
+        (max_w - 12.0).max(200.0)
+    } else {
+        max_w
+    };
+    let (_, hh) = text.measure_wrapped(&full_title, h_style, title_wrap_w);
+    text.draw_wrapped(dl, atlas, &full_title, x, y, title_wrap_w, h_style);
 
     // Signature gold + primary tactical underline rule
     let rule_y = y + hh + 6.0;
@@ -211,7 +223,9 @@ pub fn draw_labeled_slider(
         readable_accent(theme, theme.palette.warning, theme.palette.card),
     );
     let (vw, _) = text.measure(value_text, val_style, None);
-    text.draw(dl, atlas, label, rect.x, rect.y, Some((rect.w - vw - 8.0).max(40.0)), label_style);
+    let avail_label_w = (rect.w - vw - 10.0).max(40.0);
+    let disp_label = text.truncate_to_width(label, label_style, avail_label_w, "…");
+    text.draw(dl, atlas, &disp_label, rect.x, rect.y, None, label_style);
     text.draw(dl, atlas, value_text, rect.x + rect.w - vw, rect.y, None, val_style);
 
     let track_rect = Rect::new(rect.x, rect.y + 19.0, rect.w, 22.0);
@@ -322,7 +336,9 @@ pub fn draw_top_bar(
     let ctrl_h = 30.0;
 
     // Left: Chamfered Brand + Active Mood Status Plate (clicks back to 01 // COCKPIT)
-    let brand_lbl = if mobile || tablet_or_below || compact_nav {
+    let brand_lbl = if w < 410.0 {
+        "VELLUM".to_string()
+    } else if mobile || tablet_or_below || compact_nav {
         "VELLUM // MK-IV".to_string()
     } else {
         format!("VELLUM // {}", app.active_preset.state_code())
@@ -667,16 +683,17 @@ pub fn draw_global_overlays(
 ) {
     let vp = Rect::new(0.0, 0.0, app.viewport.width, app.viewport.height);
 
-    // 1. Mobile Space-JARVIS navigation & mood command drawer
+    // 1. Mobile Space-JARVIS navigation & mood command drawer (strictly opaque alpha = 1.0)
     if app.mobile_menu_open {
-        // Subtle viewport scrim so underlying cockpit never competes with drawer text
-        dl.rect(
-            Rect::new(0.0, TOP_BAR_H, app.viewport.width, (app.viewport.height - TOP_BAR_H).max(0.0)),
-            theme.palette.canvas.with_alpha(0.62),
+        let backdrop = Rect::new(
+            0.0,
+            TOP_BAR_H,
+            app.viewport.width,
+            (app.viewport.height - TOP_BAR_H).max(0.0),
         );
         let drawer_w = (app.viewport.width - 20.0).min(336.0);
         let row_h = 38.0_f32;
-        let needed_h = 44.0 + 7.0 * row_h + 6.0 + 18.0 + 72.0 + 18.0;
+        let needed_h = 56.0 + 7.0 * row_h + 6.0 + 18.0 + 72.0 + 18.0;
         let drawer_h = needed_h.min((app.viewport.height - TOP_BAR_H - 16.0).max(340.0));
         let drawer = Rect::new(
             app.viewport.width - drawer_w - 10.0,
@@ -684,45 +701,42 @@ pub fn draw_global_overlays(
             drawer_w,
             drawer_h,
         );
-        // Solid chamfered backing eliminates background bleed-through completely
-        dl.chamfer_rect(
-            drawer,
-            12.0,
-            theme.palette.canvas.with_alpha(0.97),
-            0.0,
-            Color::TRANSPARENT,
-            ChamferMask::ALL,
-        );
-        let inner = draw_hud_panel(
+        let d_lay = draw_hud_drawer(
             dl,
             text,
             atlas,
+            icons,
             theme,
+            Some(backdrop),
             drawer,
-            &HudPanelConfig {
+            &HudDrawerConfig {
                 title: "NAV // SECTORS & MOODS",
                 chamfer: 12.0,
                 corner_mask: ChamferMask::ALL,
+                backdrop_alpha: 0.62,
+                show_brackets: true,
+                show_close_button: true,
+                close_hovered: app.hovered_hit == Some(HitId::MobileMenuToggle),
                 left_anchor_bar: true,
                 show_header_hatches: true,
                 top_cap_bar: true,
                 ..Default::default()
             },
         );
-        draw_hud_brackets(
-            dl,
-            drawer.inset(-4.0),
-            12.0,
-            1.5,
-            theme.palette.primary_soft,
-            Some(theme.palette.warning),
-        );
+        let inner = d_lay.content_rect;
         // Register panel surface first so child buttons win in reverse hit_test and clicks/hovers never leak through
         app.overlay_hits.push(HitTarget {
             rect: drawer,
             id: HitId::OverlaySurface,
             cursor: CursorKind::Default,
         });
+        if let Some(close_r) = d_lay.close_button {
+            app.overlay_hits.push(HitTarget {
+                rect: close_r,
+                id: HitId::MobileMenuToggle,
+                cursor: CursorKind::Pointer,
+            });
+        }
 
         let mut y = inner.y;
         let step_h = ((inner.h - 96.0) / 7.0).clamp(32.0, 38.0);
@@ -772,54 +786,60 @@ pub fn draw_global_overlays(
         }
     }
 
-    // 2. Live Holo-Target GPU Telemetry Popover (`LOCK // GPU TELEMETRY`)
+    // 2. Live Holo-Target GPU Telemetry Popover (`LOCK // GPU TELEMETRY`, strictly opaque alpha = 1.0)
     if app.telemetry_open {
-        let pop_w = (app.viewport.width - 24.0).min(416.0);
-        let pop_h = 376.0;
+        let pop_w = (app.viewport.width - 20.0).min(416.0);
+        let pop_h = 386.0_f32.min((app.viewport.height - TOP_BAR_H - 16.0).max(320.0));
+        let margin_r = if app.viewport.width < 600.0 { 10.0 } else { 14.0 };
         let pop = Rect::new(
-            app.viewport.width - pop_w - 14.0,
+            app.viewport.width - pop_w - margin_r,
             TOP_BAR_H + 10.0,
             pop_w,
             pop_h,
         );
-        // Solid chamfered backing ensures crystal-clear Z3 readability over any room content
-        dl.chamfer_rect(
-            pop,
-            12.0,
-            theme.palette.canvas.with_alpha(0.97),
-            0.0,
-            Color::TRANSPARENT,
-            ChamferMask::ALL,
-        );
-        let inner = draw_hud_panel(
+        let backdrop = (app.viewport.width < 700.0).then(|| {
+            Rect::new(
+                0.0,
+                TOP_BAR_H,
+                app.viewport.width,
+                (app.viewport.height - TOP_BAR_H).max(0.0),
+            )
+        });
+        let d_lay = draw_hud_drawer(
             dl,
             text,
             atlas,
+            icons,
             theme,
+            backdrop,
             pop,
-            &HudPanelConfig {
+            &HudDrawerConfig {
                 title: "LOCK // LIVE GPU TELEMETRY",
                 chamfer: 12.0,
                 corner_mask: ChamferMask::ALL,
+                backdrop_alpha: 0.45,
+                show_brackets: true,
+                show_close_button: true,
+                close_hovered: app.hovered_hit == Some(HitId::TelemetryToggle),
                 left_anchor_bar: true,
                 show_header_hatches: true,
                 top_cap_bar: true,
                 ..Default::default()
             },
         );
-        draw_hud_brackets(
-            dl,
-            pop.inset(-4.0),
-            14.0,
-            1.5,
-            theme.palette.primary_soft,
-            Some(theme.palette.warning),
-        );
+        let inner = d_lay.content_rect;
         app.overlay_hits.push(HitTarget {
             rect: pop,
             id: HitId::OverlaySurface,
             cursor: CursorKind::Default,
         });
+        if let Some(close_r) = d_lay.close_button {
+            app.overlay_hits.push(HitTarget {
+                rect: close_r,
+                id: HitId::TelemetryToggle,
+                cursor: CursorKind::Pointer,
+            });
+        }
 
         let mut y = inner.y;
         let x = inner.x;

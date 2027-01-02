@@ -61,7 +61,17 @@ fn render_system_room(
         theme.palette.primary.with_alpha(0.38),
         ChamferMask::DIAGONAL,
     );
-    let layout = layout_tabs(tab_bar, &app.system_tabs, &app.system_tab_state);
+    let mobile_tabs;
+    let display_tabs: &[TabItem] = if mobile {
+        mobile_tabs = vec![
+            TabItem::new("motion", "MOTION & SHELL").with_icon(CoreIcon::Play),
+            TabItem::new("runtime", "RUNTIME & CRATES").with_icon(CoreIcon::Terminal),
+        ];
+        &mobile_tabs
+    } else {
+        &app.system_tabs
+    };
+    let layout = layout_tabs(tab_bar, display_tabs, &app.system_tab_state);
     if let Some(ind) = layout.indicator_rect {
         if app.system_tab_indicator.value <= 0.01 {
             app.system_tab_indicator.snap(ind.x);
@@ -79,7 +89,7 @@ fn render_system_room(
         icons,
         theme,
         tab_bar,
-        &app.system_tabs,
+        display_tabs,
         &app.system_tab_state,
         ind_x,
     );

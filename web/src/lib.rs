@@ -20,7 +20,7 @@ use vellum::prelude::*;
 
 use crate::layout::{TOP_BAR_H, draw_global_overlays, draw_tablet_nav, draw_top_bar, sub_nav_height};
 use crate::rooms::render_active_room;
-use crate::state::{ShowcaseWebApp, hud_scroll_config};
+use crate::state::{ShowcaseWebApp, hud_page_scroll_config};
 
 /// Renders one complete Space-JARVIS MK-IV showcase frame into `dl`.
 ///
@@ -67,7 +67,7 @@ pub fn render_showcase_frame(
     let content_vp = Rect::new(0.0, top_reserved, w, (h - top_reserved).max(120.0));
     app.page_viewport_rect = content_vp;
     let scroll_off = app.page_scroll.offset().max(0.0);
-    let scrollbar_reserve = if w < 640.0 { 10.0 } else { 14.0 };
+    let scrollbar_reserve = if w < 600.0 { 8.0 } else { 14.0 };
 
     dl.push_clip(content_vp);
     let content_rect = Rect::new(
@@ -80,7 +80,7 @@ pub fn render_showcase_frame(
     dl.pop_clip();
 
     app.page_content_h = total_h;
-    let page_cfg = hud_scroll_config();
+    let page_cfg = hud_page_scroll_config(w);
     let page_lay = ScrollArea::layout(content_vp, total_h, &page_cfg, &mut app.page_scroll);
     if page_lay.scrollable {
         app.page_scroll_layout = Some(page_lay);

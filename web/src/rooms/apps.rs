@@ -829,8 +829,53 @@ fn render_raymarch_studio(
     } else {
         ["LIQUID METABALLS", "KINETIC GYRO", "OCTA CRYSTAL"]
     };
-    let mut sx = frame.x + 12.0;
-    let sw = if mobile { 78.0 } else { 132.0 };
+    // Right side Spin + Reset chamfered plates placed first so left scene chips fit remaining width
+    let pad_r = if mobile { 8.0 } else { 12.0 };
+    let gap = if mobile { 4.0 } else { 6.0 };
+    let rst_r = Rect::new(frame.right() - pad_r - 30.0, frame.y + 8.0, 30.0, 30.0);
+    draw_app_btn(
+        app,
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        rst_r,
+        "",
+        Some(CoreIcon::Refresh),
+        false,
+        theme.palette.primary_soft,
+        HitId::RaymarchReset,
+    );
+
+    let spin_w = if mobile { 54.0 } else { 84.0 };
+    let spin_r = Rect::new(rst_r.x - spin_w - gap, frame.y + 8.0, spin_w, 30.0);
+    draw_app_btn(
+        app,
+        dl,
+        text,
+        atlas,
+        icons,
+        theme,
+        spin_r,
+        if app.rm_spin { "ORBIT" } else { "PAUSE" },
+        None,
+        app.rm_spin,
+        if app.rm_spin {
+            theme.palette.success
+        } else {
+            theme.palette.primary_soft
+        },
+        HitId::RaymarchSpinToggle,
+    );
+
+    let mut sx = frame.x + pad_r;
+    let scene_avail = (spin_r.x - gap - sx).max(120.0);
+    let sw = if mobile {
+        ((scene_avail - gap * 2.0) / 3.0).floor().max(48.0)
+    } else {
+        132.0_f32.min(((scene_avail - gap * 2.0) / 3.0).floor())
+    };
     for (i, lbl) in scenes.into_iter().enumerate() {
         let r = Rect::new(sx, frame.y + 8.0, sw, 30.0);
         let sel = app.rm_scene == i;
@@ -852,46 +897,8 @@ fn render_raymarch_studio(
             },
             HitId::RaymarchScene(i),
         );
-        sx += sw + 6.0;
+        sx += sw + gap;
     }
-
-    // Right side Spin + Reset chamfered plates
-    let rst_r = Rect::new(frame.right() - 42.0, frame.y + 8.0, 30.0, 30.0);
-    draw_app_btn(
-        app,
-        dl,
-        text,
-        atlas,
-        icons,
-        theme,
-        rst_r,
-        "",
-        Some(CoreIcon::Refresh),
-        false,
-        theme.palette.primary_soft,
-        HitId::RaymarchReset,
-    );
-
-    let spin_w = if mobile { 66.0 } else { 84.0 };
-    let spin_r = Rect::new(rst_r.x - spin_w - 6.0, frame.y + 8.0, spin_w, 30.0);
-    draw_app_btn(
-        app,
-        dl,
-        text,
-        atlas,
-        icons,
-        theme,
-        spin_r,
-        if app.rm_spin { "ORBIT" } else { "PAUSED" },
-        None,
-        app.rm_spin,
-        if app.rm_spin {
-            theme.palette.success
-        } else {
-            theme.palette.primary_soft
-        },
-        HitId::RaymarchSpinToggle,
-    );
 
     // Bottom Material & Roughness Dock
     let dock_h = if mobile { 84.0 } else { 54.0 };
@@ -936,6 +943,11 @@ fn render_raymarch_studio(
     );
 
     // Z-ordered Space-JARVIS HUD composited ON TOP of the custom 3D WGSL Raymarcher!
+    let rm_badge = if vp_rect.w < 420.0 {
+        "WGSL // PBR RAYMARCHER"
+    } else {
+        "CUSTOMDRAWPASS // 48-STEP PBR RAYMARCHER"
+    };
     draw_hud_badge(
         dl,
         text,
@@ -943,7 +955,7 @@ fn render_raymarch_studio(
         icons,
         theme,
         Point::new(vp_rect.x + 10.0, vp_rect.y + 10.0),
-        "CUSTOMDRAWPASS // 48-STEP PBR RAYMARCHER",
+        rm_badge,
         theme.palette.warning,
         None,
     );

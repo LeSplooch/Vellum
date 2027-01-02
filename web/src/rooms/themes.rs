@@ -82,16 +82,22 @@ pub fn render(
     let pcols = if mobile { 2usize } else { 4usize };
     let pw = (lw - 6.0 * (pcols as f32 - 1.0)) / pcols as f32;
 
-    text.draw(
+    let preset_a_hdr = if mobile {
+        "FROM PRESET A (T = 0.00)"
+    } else {
+        "FROM PRESET A (T = 0.00 · 4 HUD MOODS + 4 BUILT-IN THEMES)"
+    };
+    ly = draw_hud_wrapped_text(
         dl,
+        text,
         atlas,
-        "FROM PRESET A (T = 0.00 · 4 HUD MOODS + 4 BUILT-IN THEMES)",
+        preset_a_hdr,
         lx,
         ly,
-        Some(lw),
+        lw,
         mono_style(10.0, 600, readable_muted(theme, theme.palette.card)),
+        5.0,
     );
-    ly += 16.0;
     for (i, p) in ThemePreset::ALL.into_iter().enumerate() {
         let r = Rect::new(
             lx + (i % pcols) as f32 * (pw + 6.0),

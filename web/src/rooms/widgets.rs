@@ -51,7 +51,18 @@ pub fn render(
         theme.palette.primary.with_alpha(0.38),
         ChamferMask::DIAGONAL,
     );
-    let layout = layout_tabs(tab_bar, &app.widget_tabs, &app.widget_tab_state);
+    let mobile_tabs;
+    let display_tabs: &[TabItem] = if mobile {
+        mobile_tabs = vec![
+            TabItem::new("hud", "HUD").with_icon(CoreIcon::Sparkles),
+            TabItem::new("vlist", "100K LIST").with_icon(CoreIcon::List),
+            TabItem::new("icons", "61 ICONS").with_icon(CoreIcon::Star),
+        ];
+        &mobile_tabs
+    } else {
+        &app.widget_tabs
+    };
+    let layout = layout_tabs(tab_bar, display_tabs, &app.widget_tab_state);
     if let Some(ind) = layout.indicator_rect {
         if app.widget_tab_indicator.value <= 0.01 {
             app.widget_tab_indicator.snap(ind.x);
@@ -69,7 +80,7 @@ pub fn render(
         icons,
         theme,
         tab_bar,
-        &app.widget_tabs,
+        display_tabs,
         &app.widget_tab_state,
         ind_x,
     );
