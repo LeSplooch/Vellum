@@ -186,9 +186,9 @@ pub struct HeadlessHarness {
 
 impl HeadlessHarness {
     /// Creates a headless harness at logical `width × height`, scale `1.0`,
-    /// [`Theme::velvet_dark()`], and system font discovery enabled.
+    /// [`Theme::default()`] ([`Theme::jarvis_overdrive()`]), and system font discovery enabled.
     pub fn new(width: u32, height: u32) -> Self {
-        Self::with_theme(width, height, Theme::velvet_dark())
+        Self::with_theme(width, height, Theme::default())
     }
 
     /// Creates a headless harness at logical `width × height` with `theme`, scale `1.0`,

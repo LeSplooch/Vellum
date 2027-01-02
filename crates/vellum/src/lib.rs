@@ -15,6 +15,14 @@
 //! For core + rendering + text + widgets targeting WebAssembly (`wasm32-unknown-unknown`),
 //! disable default features (`default-features = false`).
 //!
+//! ## Default theme
+//!
+//! When no artistic direction is specified, [`theme::Theme::default()`] (and
+//! [`theme::Theme::for_scheme`] for `ColorScheme::Dark`) returns
+//! [`theme::Theme::jarvis_overdrive()`], paired with `jarvis_calm()`, `jarvis_ai_active()`,
+//! `jarvis_elevated()`, `widgets::hud::*`, and FX modes 12–15. If an app has its own visual
+//! direction or brand palette, override `ctx.theme` in `VellumApp::init`.
+//!
 //! ## Contributing & Upstreaming (Humans & AI Agents)
 //!
 //! Vellum is licensed under **GPLv2+ (`GPL-2.0-or-later`)** at

@@ -170,13 +170,14 @@ Applications register custom `wgpu::RenderPipeline` passes on `Renderer::custom_
 [`vellum-theme`](../crates/vellum-theme/src/tokens.rs) eliminates hardcoded colors from widgets by driving every surface, border, sheen, shadow, radius, spacing step, type size, and spring curve from `&Theme`:
 
 - **5-tier spatial elevation (`Elevation`)**: `Z0Canvas` → `Z0Well` (inset sunken well) → `Z1Pane` (side/navigation panes) → `Z2Card` (content cards/tiles) → `Z3Elevated` (modals/menus/popovers).
+- **Default theme (when no artistic direction is specified)**: `Theme::default()` and `Theme::for_scheme(ColorScheme::Dark)` return `Theme::jarvis_overdrive()` (Space-JARVIS MK-IV / Tiberius HUD). Apps with their own visual direction or existing brand override `ctx.theme` in `VellumApp::init`.
 - **Velvet Dark 1:1 token parity**: Preserves exact matte dark-violet surfaces (`#0C0A14` canvas, `#120E1F` well, `#171326` pane, `#221C38` card, `#292140` elevated), warm candlelight gold (`#FFD07D` / `#E89F45`), soft lavender (`#D9B6FF`), sage mint (`#9FF0D1`), blush rose (`#FFA7BD`), and velvety top-edge sheen alphas.
 - **Eight curated built-in presets**:
+  - `Theme::jarvis_overdrive()` *(default)*, `Theme::jarvis_calm()`, `Theme::jarvis_ai_active()`, `Theme::jarvis_elevated()` — Four adaptive Space-JARVIS MK-IV / Tiberius HUD moods accented with signature `#FFB22E` gold.
   - `Theme::velvet_dark()` — Dark spatial depth with warm ambient glow pools.
   - `Theme::daylight_paper()` — Crisp warm parchment light mode (WCAG AA+) with crisp 1px hairlines.
   - `Theme::obsidian_studio()` — Neutral pro-tool/DAW dark charcoal (`Density::Compact`, tight radii).
   - `Theme::high_contrast()` — Pure-black WCAG AAA (`>= 7.0:1`) accessible theme with high-visibility borders.
-  - `Theme::jarvis_overdrive()`, `Theme::jarvis_calm()`, `Theme::jarvis_ai_active()`, `Theme::jarvis_elevated()` — Four adaptive Space-JARVIS MK-IV / Tiberius HUD moods accented with signature `#FFB22E` gold.
 - **Live interpolation & JSON serde**: `Theme::lerp(&other, t)` smoothly interpolates all colors, shadows, borders, radii, spacing, typography, spring parameters, and `custom_colors` map entries for animated theme switching.
 
 ---

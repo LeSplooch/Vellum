@@ -47,7 +47,8 @@ pub trait VellumApp {
     /// Called once after the GPU renderer, texture atlas, text engine, and icon registry are ready.
     ///
     /// Applications can register custom WGSL render passes via `ctx.renderer.custom_pipelines_mut()`,
-    /// custom icons on `ctx.icons`, bundled sprites/fonts on `ctx.text`, or customize `ctx.theme`.
+    /// custom icons on `ctx.icons`, bundled sprites/fonts on `ctx.text`, or override `ctx.theme`
+    /// (defaults to [`vellum_theme::Theme::default()`], i.e. `Theme::jarvis_overdrive()`).
     fn init(&mut self, _ctx: &mut InitCtx<'_>) {}
 
     /// Handles a normalized [`UiEvent`] for `ctx.window_id`.

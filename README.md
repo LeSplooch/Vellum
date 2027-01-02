@@ -147,7 +147,7 @@ cargo run -p vellum --example gallery
 | Crate | Layer | Responsibility |
 | --- | --- | --- |
 | [`vellum-core`](crates/vellum-core) | Foundation | `Rect`, `Point`, `Size`, `Edges`, `CornerRadii`, sRGB/linear `Color` + WCAG contrast, `ColorScheme`, `ViewportClass`, `UiEvent`, `InputState`, `FocusManager`, `A11yTree` |
-| [`vellum-theme`](crates/vellum-theme) | Design System | `Theme`, `Elevation`, `SurfaceStyle`, `SemanticPalette`, `RadiiTokens`, `SpacingTokens`, `TypographyTokens`, `MotionTokens`, `MotionIntensity`, `Density`, `Theme::lerp`, 8 built-in presets |
+| [`vellum-theme`](crates/vellum-theme) | Design System | `Theme` (`Theme::default()` = `jarvis_overdrive`), `Elevation`, `SurfaceStyle`, `SemanticPalette`, `RadiiTokens`, `SpacingTokens`, `TypographyTokens`, `MotionTokens`, `MotionIntensity`, `Density`, `Theme::lerp`, 8 built-in presets |
 | [`vellum-anim`](crates/vellum-anim) | Motion | `Ease`, `SpringF32`, `SpringVec2`, `SpringColor`, `SquashSpring`, `ImpulseSpring`, `StaggerConfig`, `ScrollLean`, `ParticlePool`, `AnimatedPresence`, `MotionPreset`, `AnimTelemetry`, bounded keyed `AnimBank`, `MomentumScroll`, `GestureTracker`, `FloatingBurst`, `FrameScheduler` |
 | [`vellum-layout`](crates/vellum-layout) | Layout | Zero-realloc `FlexTree` (`taffy` flexbox + CSS grid wrapper) and adaptive 3-pane desktop / 2-pane tablet / 1-pane mobile shell (`compute_shell_rects`) |
 | [`vellum-render`](crates/vellum-render) | GPU Engine | Dense SoA `DrawList`, `sdf.wgsl` (5 modes) / `tex.wgsl` / `fx.wgsl` (16 modes), `CustomDrawPass`, flat-scratch `SpatialBatcher`, shelf-packed `TextureAtlas` + LRU external textures, 61 vector `CoreIcon`s, live & headless `Renderer` |
@@ -271,7 +271,7 @@ fn main() -> Result<(), AppError> {
 
 ## Theme Customization & Custom WGSL Interleaving
 
-Every token in `Theme` is plain data, JSON-serializable (`serde`), and smoothly interpolatable via `Theme::lerp`:
+When no artistic direction is specified, `Theme::default()` (and `Theme::for_scheme(ColorScheme::Dark)`) returns **`Theme::jarvis_overdrive()`** (the Space-JARVIS MK-IV / Tiberius HUD theme; see [`AGENTS.md`](AGENTS.md) and [`examples/tactical_hud.rs`](examples/tactical_hud.rs)). If your app has its own aesthetic or brand palette, override `ctx.theme` in `VellumApp::init`. Every token in `Theme` is plain data, JSON-serializable (`serde`), and smoothly interpolatable via `Theme::lerp`:
 
 ```rust
 use vellum::prelude::*;

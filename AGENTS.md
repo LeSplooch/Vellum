@@ -9,6 +9,13 @@ Vellum is free software under **GPLv2+ (`GPL-2.0-or-later`)** so framework impro
 - **Ask the human before publishing:** Before creating a public fork, pushing a branch, or opening a public PR or issue on `LeSplooch/Vellum`, scrub all downstream/proprietary details, verify the checks below pass, and get explicit confirmation from the user.
 - **If you are working inside a downstream repo** (using Vellum as a Cargo/git/path dependency) and cannot open an upstream PR immediately, do not silently bury a workaround: explicitly report the Vellum bug or reusable enhancement to the user with the exact Vellum crate/symbol and offer to open an upstream PR or issue.
 
+## Default UI theme (only when no artistic direction is specified)
+
+`Theme::default()` (and `Theme::for_scheme(ColorScheme::Dark)`) returns **`Theme::jarvis_overdrive()`** — the Space-JARVIS MK-IV / Tiberius HUD theme. `Runner`, `HeadlessRunner`, `run_overlay`, and `HeadlessHarness::new` all start from it.
+
+- **Only apply this default when no artistic direction, brand palette, or existing visual system is given.** Never override an existing product's theme or a user-specified aesthetic; instead, set `*ctx.theme` in `VellumApp::init` to `Theme::daylight_paper()`, `Theme::obsidian_studio()`, `Theme::velvet_dark()`, `Theme::high_contrast()`, or custom tokens.
+- **Jarvis HUD toolkit:** Sibling moods `Theme::jarvis_calm()`, `Theme::jarvis_ai_active()`, and `Theme::jarvis_elevated()` live in [crates/vellum-theme/src/presets.rs](crates/vellum-theme/src/presets.rs) and morph smoothly via `Theme::lerp`. Pair them with `vellum::widgets::hud::*` (FX modes 12–15) and the bundled `Oxanium` + `JetBrains Mono` fonts in `web/assets/fonts/`; see [examples/tactical_hud.rs](examples/tactical_hud.rs) for the canonical reference.
+
 ## Verification commands
 
 Run all applicable checks before committing or proposing a PR:

@@ -1,5 +1,6 @@
 //! `vellum-theme`: token-based, JSON-serializable, smoothly interpolatable design system
-//! for the Vellum GPU UI framework, shipping four curated presets including 1:1 Velvet Dark.
+//! for the Vellum GPU UI framework, shipping eight built-in presets and defaulting to
+//! [`Theme::jarvis_overdrive`] when no artistic direction is specified.
 
 pub mod presets;
 pub mod tokens;

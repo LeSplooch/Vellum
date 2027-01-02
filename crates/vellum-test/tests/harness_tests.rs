@@ -209,7 +209,7 @@ fn headless_harness_render_frame_metrics_resize_theme_time_and_custom_pass() {
     });
     assert_eq!(f_light.width, 320);
     assert_eq!(f_light.height, 200);
-    // Daylight paper canvas is light, so mean luminance is much higher than Velvet Dark.
+    // Daylight paper canvas is light, so mean luminance is much higher than the default dark theme.
     assert!(f_light.mean_rgb()[0] > f1.mean_rgb()[0] + 100.0);
 }
 
